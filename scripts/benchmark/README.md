@@ -13,3 +13,7 @@ python scripts/benchmark/run_benchmark.py file://$PWD/dist/detecteur-accords.htm
 
 Résultats au 12/12/2026 : 99,1 % du temps avec le bon accord sur 8 morceaux, aucun accord parasite,
 tonalité et tempo justes sur les 4 morceaux (contre 84,4 % avant l'amélioration).
+
+Au 12/12/2026 (après) : réseau de neurones de reconnaissance d'accords (madmom, CNN + CRF) combiné aux temps et mesures :
+98,7 % et 99,9 % sur les deux séries synthétiques ; 97,8 % sur « Fitè » (VANO BABY) contre la fiche corrigée par Josca
+(ancien moteur : 74,9 %, ou 85,5 % avec les pistes séparées).

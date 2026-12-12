@@ -186,7 +186,7 @@ function buildCells() {
   for (const c of analysis.chords) {
     const points = [c.start, ...cuts.filter((t) => t > c.start + 0.05 && t < c.end - 0.05), c.end];
     points.slice(0, -1).forEach((start, i) => {
-      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0, edited: c.edited });
+      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0, edited: c.edited, intro: c.intro });
     });
   }
 }
@@ -211,7 +211,7 @@ function buildStrip() {
     el.style.left = `${cell.start * pxPerSec + 2}px`;
     el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
     // Nom de l'accord dans la première case seulement ; les cases suivantes gardent sa couleur.
-    el.textContent = cell.repeat ? "" : formatChord(cell.label);
+    el.textContent = cell.repeat ? "" : cell.intro ? "Intro" : formatChord(cell.label);
     el.title = formatChord(cell.label);
     const col = chordColor(cell.label);
     if (col) { el.style.background = col.bg; el.style.color = col.ink; el.style.borderColor = col.bg; }
@@ -762,8 +762,7 @@ function syncStems(force = false) {
 setInterval(() => syncStems(false), 500);
 
 // Mélange mono de plusieurs pistes, au format attendu par l'analyse.
-async function mixStemsMono(urls) {
-  const SR = window.ANALYSIS_SR || 22050;
+async function mixStemsMono(urls, SR = window.ANALYSIS_SR || 22050) {
   let out = null;
   for (const url of urls) {
     const data = await (await fetch(url)).arrayBuffer();
@@ -802,9 +801,11 @@ async function reanalyzeWithStems() {
       fetch(bass.url).then((r) => r.arrayBuffer()),
       harm.length ? mixStemsMono(harm.map((h) => h.url)) : Promise.resolve(null),
     ]);
+    // Le réseau de neurones écoute les instruments seuls (sans batterie ni voix), en 44,1 kHz.
+    const harm44 = harm.length ? await mixStemsMono(harm.map((h) => h.url), 44100) : null;
     analysis = await window.analyzeAudio(mix, $("vocab").value, (p) => {
       $("sepStatus").textContent = `Recalcul des accords avec les pistes séparées… ${Math.round(p * 100)} %`;
-    }, bassBuf, harmSig);
+    }, bassBuf, harmSig, harm44);
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     undoStack = [];
     saveEdits();

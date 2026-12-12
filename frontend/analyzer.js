@@ -350,7 +350,32 @@
   // bassBuffer (facultatif) : piste de basse isolée par la séparation des pistes.
   // harmBuffer (facultatif) : instruments harmoniques seuls (sans batterie ni voix) ;
   // les notes des accords sont alors lues dessus, le tempo reste calculé sur le morceau complet.
-  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null, harmBuffer = null) {
+  // Décodage en mono 44,1 kHz pour le réseau de neurones.
+  async function decode44(src) {
+    if (src instanceof Float32Array) return src;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const buf = await ctx.decodeAudioData(src.slice(0));
+    ctx.close && ctx.close();
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * 44100), 44100);
+    const node = off.createBufferSource();
+    node.buffer = buf; node.connect(off.destination); node.start();
+    return (await off.startRendering()).getChannelData(0);
+  }
+
+  // netSource (facultatif) : signal 44,1 kHz mono (ou fichier) que le réseau de neurones écoute ;
+  // par défaut le morceau lui-même. Les instruments séparés sans batterie ni voix donnent le meilleur résultat.
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null, harmBuffer = null, netSource = null) {
+    const cfg = window.__cfg || {};
+    const useNet = !!window.ChordNet && cfg.net !== false;
+    let netRes = null;
+    if (useNet) {
+      const y44 = await decode44(netSource || arrayBuffer.slice(0));
+      netRes = await window.ChordNet.analyze(y44, (p) => onProgress && onProgress(0.02 + 0.5 * p));
+    }
+    const prog0 = useNet ? 0.52 : 0, progK = useNet ? 0.48 : 1;
+    const op = onProgress;
+    onProgress = op ? (p) => op(prog0 + progK * p) : null;
     onProgress && onProgress(0.02);
     const y = await decode(arrayBuffer);
     const duration = y.length / SR;
@@ -449,6 +474,30 @@
       for (const r of scores) z += Math.exp(beta * (r[t] - mx));
       scores.forEach((r, s) => { logp[s][t] = beta * (r[t] - mx) - Math.log(z); });
     }
+    // Réseau de neurones : il écoute toute l'harmonie. Ses scores par trame (0,1 s) sont moyennés sur
+    // chaque temps puis combinés aux scores classiques (notes + basse), qui ne gardent qu'un petit poids.
+    const netN = new Float64Array(T).fill(NaN); // probabilité « pas d'accord » selon le réseau, par temps
+    if (netRes) {
+      const NET_W = cfg.netW !== undefined ? cfg.netW : 0.8, gam = cfg.netGamma !== undefined ? cfg.netGamma : 1;
+      const S = 25, sc = netRes.scores;
+      for (let t = 0; t < T; t++) {
+        const [st, en] = segTimes[t];
+        let a = Math.max(0, Math.floor(st * 10)), b = Math.min(netRes.T, Math.ceil(en * 10));
+        if (b <= a) { a = Math.min(netRes.T - 1, Math.max(0, Math.round(st * 10))); b = a + 1; }
+        const m = new Float64Array(S);
+        for (let k = a; k < b; k++) for (let c = 0; c < S; c++) m[c] += sc[k * S + c] / (b - a);
+        let mx = -Infinity; for (let c = 0; c < S; c++) mx = Math.max(mx, gam * m[c]);
+        let z = 0; for (let c = 0; c < S; c++) z += Math.exp(gam * m[c] - mx);
+        const lp = (c) => gam * m[c] - mx - Math.log(z);
+        tpl.forEach((tp, i) => {
+          const minor = tp.q.startsWith("m") && !tp.q.startsWith("maj");
+          const cls = (minor ? 12 : 0) + ((tp.root - 9 + 12) % 12);
+          logp[i][t] = NET_W * lp(cls) + (1 - NET_W) * logp[i][t];
+        });
+        logp[tpl.length][t] = NET_W * lp(24) + (1 - NET_W) * logp[tpl.length][t];
+        netN[t] = Math.exp(lp(24));
+      }
+    }
     // 1er passage : lissage simple, pour trouver où tombent les premiers temps de mesure.
     let states = viterbi(logp, 0.9);
     const counts = [0, 0, 0, 0];
@@ -531,6 +580,21 @@
     }
     const names = (key.mode === "major" ? FLAT_MAJ : FLAT_MIN).has(key.r) ? FLAT : SHARP;
 
+    // Intro : tant que les accords ne sont pas vraiment posés (réseau peu sûr, son faible), on n'affiche
+    // pas d'accord. La chanson « commence » au premier temps fort suivi de 4 mesures d'accords nets.
+    let introEnd = 0;
+    if (netRes && cfg.intro !== false && T > 32) {
+      const sortedE = [...segEnergy].sort((a, b) => a - b), medE = sortedE[Math.floor(sortedE.length / 2)] || 0;
+      const W = 16;
+      for (let i = 0; i + W <= T; i++) {
+        let conf = 0, en = 0, head = 0;
+        for (let k = i; k < i + W; k++) { conf += 1 - netN[k]; en += segEnergy[k]; if (k < i + 4) head += 1 - netN[k]; }
+        if (conf / W > 0.75 && head / 4 > 0.75 && en / W > 0.35 * medE) { introEnd = i; break; }
+      }
+      // On ignore une « intro » minuscule ou démesurée.
+      if (segTimes[introEnd] && (segTimes[introEnd][0] < 2 || segTimes[introEnd][0] > 0.4 * duration)) introEnd = 0;
+      for (let i = 0; i < introEnd; i++) states[i] = tpl.length;
+    }
     const label = (s) => (s >= tpl.length ? "N" : names[tpl[s].root] + tpl[s].q);
     const notes = (s) => s >= tpl.length ? [] :
       Object.keys(QUALITIES[tpl[s].q][0]).map(Number).sort((a, b) => a - b).map((i) => names[(tpl[s].root + i) % 12]);
@@ -543,6 +607,7 @@
       if (last && last.label === l) last.end = r3(end);
       else chords.push({ start: r3(start), end: r3(end), label: l, notes: notes(s) });
     });
+    if (introEnd > 0 && chords.length && chords[0].label === "N") chords[0].intro = true;
 
     const beats = beatFrames.map((f) => r3(frameTime(f)));
     const downbeats = beats.filter((_, i) => i % 4 === phase);
@@ -558,6 +623,8 @@
       key: { root: names[key.r], mode: key.mode },
       beats, downbeats, chords, main_chords: mainChords,
       vocab: VOCABS[vocab] ? vocab : "simple",
+      engine: netRes ? "reseau" : "classique",
+      songStart: introEnd > 0 ? r3(segTimes[introEnd][0]) : 0,
     };
   }
 

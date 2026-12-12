@@ -18,7 +18,7 @@ with sync_playwright() as p:
         truth = json.load(open(wav[:-4] + ".json"))
         pg = b.new_page(); pg.goto(page)
         pg.set_input_files("#file", wav); pg.click("#analyzeBtn")
-        pg.wait_for_selector("#player:not(.hidden)", timeout=120000)
+        pg.wait_for_function("window.analysis && document.getElementById('status').textContent.includes('terminée')", timeout=300000)
         a = pg.evaluate("analysis"); pg.close()
         ok = n = 0
         end = truth["chords"][-1]["end"]
