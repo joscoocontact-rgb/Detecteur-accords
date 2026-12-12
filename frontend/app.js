@@ -116,8 +116,9 @@ function buildStrip() {
     el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "");
     el.style.left = `${cell.start * pxPerSec + 2}px`;
     el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
-    el.textContent = cell.repeat ? "%" : formatChord(cell.label);
-    if (cell.repeat) el.title = `${formatChord(cell.label)} (répété)`;
+    // Le nom de l'accord est toujours affiché (plus discret quand il continue d'une mesure à l'autre).
+    el.textContent = formatChord(cell.label);
+    if (cell.repeat) el.title = `${formatChord(cell.label)} (suite de la mesure précédente)`;
     el.dataset.index = i;
     cell.el = el;
     frag.appendChild(el);
