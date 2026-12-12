@@ -346,7 +346,8 @@
     return n / Math.sqrt(da * db || 1);
   }
 
-  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress) {
+  // bassBuffer (facultatif) : piste de basse isolée par la séparation des pistes.
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null) {
     onProgress && onProgress(0.02);
     const y = await decode(arrayBuffer);
     const duration = y.length / SR;
@@ -355,7 +356,8 @@
     const { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
     onProgress && onProgress(0.72);
     await tick();
-    const { bass, times: bassTimes } = await bassFeatures(y);
+    const bassSignal = bassBuffer ? await decode(bassBuffer) : y;
+    const { bass, times: bassTimes } = await bassFeatures(bassSignal);
     onProgress && onProgress(0.8);
 
     const period = chooseTempo(onset, chromaLin);
@@ -420,7 +422,7 @@
       const m = Math.max(...acc) || 1;
       return acc.map((v) => v / m);
     });
-    const BASS_W = (window.__cfg && window.__cfg.bassW !== undefined) ? window.__cfg.bassW : 0.4;
+    const BASS_W = (window.__cfg && window.__cfg.bassW !== undefined) ? window.__cfg.bassW : bassBuffer ? 0.7 : 0.4; // basse isolée : on lui fait davantage confiance
     const scores = tpl.map((tp) => segChroma.map((c, i) => {
       const nrm = Math.hypot(...c) || 1e-9;
       let d = 0;

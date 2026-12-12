@@ -32,6 +32,7 @@ Le logiciel Windows contient tout ce qui précède, plus la **séparation des pi
 
 - Installation : télécharge `DetecteurAccords-Setup.exe` (onglet *Actions* > *Installateur Windows*, ou *Releases*), double-clique, puis lance « Détecteur d'accords » depuis le bureau.
 - La première séparation télécharge les modèles (~200 Mo, une seule fois). Ensuite, compter 2 à 5 minutes par chanson selon l'ordinateur.
+- Bouton « Recalculer les accords avec la basse isolée » : une fois les pistes séparées, la note de basse est lue sur la piste de basse seule, ce qui rend les accords encore plus justes.
 - Modèles utilisés : Demucs 6 pistes (`htdemucs_6s`) puis UVR MDX-Net Karaoke 2 pour séparer voix lead et chœurs, via [audio-separator](https://github.com/nomadkaraoke/python-audio-separator).
 - Code : `desktop/main.py` (fenêtre + serveur local), `backend/separation.py`, `.github/workflows/windows-installer.yml` (fabrication automatique de l'installateur).
 

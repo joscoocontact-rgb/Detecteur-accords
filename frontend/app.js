@@ -461,6 +461,7 @@ let useStems = false;
 let sepJob = null;
 
 (async () => {
+  if (!location.protocol.startsWith("http")) return; // fichier ouvert par double-clic
   try {
     const r = await fetch("/api/health");
     if (r.ok && (await r.json()).separation) $("stemsBox").classList.remove("hidden");
@@ -512,7 +513,7 @@ const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guita
 function buildMixer(stems) {
   clearStems();
   $("sepStatus").textContent = "Pistes prêtes. Coupe ou isole un instrument pendant la lecture.";
-  $("mixer").innerHTML = `<div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
+  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec la basse isolée</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
     stems.map((st) => `<div class="track-row" data-key="${st.key}">
       <span class="name" style="color:${STEM_COLORS[st.key] || "#fff"}">${st.label}</span>
       <button class="solo" title="Écouter seulement cette piste">Solo</button>
@@ -526,6 +527,9 @@ function buildMixer(stems) {
     el.preservesPitch = true;
     return { key: st.key, label: st.label, el, mute: false, solo: false, vol: 1 };
   });
+  const bassStem = stems.find((st) => st.key === "bass");
+  $("reanalyzeBass").disabled = !bassStem;
+  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithBass(bassStem.url));
   $("useStems").addEventListener("change", (e) => { useStems = e.target.checked; applyMix(); syncStems(true); });
   $("mixer").querySelectorAll(".track-row").forEach((row) => {
     const st = stemEls.find((s) => s.key === row.dataset.key);
@@ -564,3 +568,32 @@ function syncStems(force = false) {
   ["play", "pause", "seeked", "ratechange"].forEach((ev) => $(id).addEventListener(ev, () => syncStems(ev !== "ratechange")));
 });
 setInterval(() => syncStems(false), 500);
+
+// Les accords sont recalculés en prenant la note de basse sur la piste de basse isolée,
+// beaucoup plus propre que dans le mélange (pas de grosse caisse, pas de voix).
+async function reanalyzeWithBass(url) {
+  if (analysis && analysis.chords.some((c) => c.edited) &&
+      !document.getElementById("reanalyzeBass").dataset.confirmed) {
+    $("sepStatus").textContent = "Attention : tes corrections manuelles seront remplacées. Clique à nouveau pour confirmer.";
+    document.getElementById("reanalyzeBass").dataset.confirmed = "1";
+    return;
+  }
+  $("reanalyzeBass").disabled = true;
+  try {
+    $("sepStatus").textContent = "Recalcul des accords avec la basse isolée…";
+    const [mix, bass] = await Promise.all([selectedFile.arrayBuffer(), fetch(url).then((r) => r.arrayBuffer())]);
+    analysis = await window.analyzeAudio(mix, $("vocab").value, (p) => {
+      $("sepStatus").textContent = `Recalcul des accords avec la basse isolée… ${Math.round(p * 100)} %`;
+    }, bass);
+    autoChords = JSON.parse(JSON.stringify(analysis.chords));
+    undoStack = [];
+    saveEdits();
+    render();
+    updateEditButtons();
+    $("sepStatus").textContent = "Accords recalculés à partir de la basse isolée.";
+  } catch (err) {
+    $("sepStatus").textContent = `Oups : ${err.message}`;
+  } finally {
+    $("reanalyzeBass").disabled = false;
+  }
+}
