@@ -9,8 +9,8 @@ Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette
 
 - **Upload** d'un fichier audio (MP3, WAV, FLAC, OGG, M4A) ou d'une **vidéo** (MP4, MOV, WebM…) : le son est extrait automatiquement et la vidéo s'affiche pendant la lecture.
 - **Analyse** : tempo (BPM), tonalité, et accords avec leur moment exact.
-- **Accord en cours en grand**, avec ses notes, et **l'accord suivant** avec le nombre de temps avant le changement.
-- **Grille de mesures** (4 temps) : clique pour sauter à une mesure, Maj + clic pour boucler sur un passage.
+- **Bande d'accords qui défile** sous une tête de lecture fixe : une case par mesure, largeur proportionnelle à la durée, petits traits pour chaque temps. L'accord sous la ligne rouge s'allume en jaune.
+- **Ligne d'aide** : accord en cours avec ses notes, et prochain accord avec le nombre de temps avant le changement. Clic sur une case pour y aller, flèches pour changer de mesure, espace pour lecture / pause.
 - **Ralenti** (50 %, 75 %, 90 %) sans changer la hauteur des notes.
 - **Boucle A-B** pour travailler un passage.
 - **Notation** Do Ré Mi ou C D E, et choix **accords simples** (majeur / mineur) ou **enrichis** (7, maj7, m7).

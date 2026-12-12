@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Détecteur d'accords</title>
-  <meta name="claude:search" content="Application qui détecte les accords d'un morceau audio ou d'une vidéo et les affiche en direct pendant la lecture. On charge un MP3, WAV ou une vidéo MP4, puis on voit l'accord en cours en grand, le suivant, et une grille de mesures cliquable, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
+  <meta name="claude:search" content="Application qui détecte les accords d'un morceau audio ou d'une vidéo et les affiche en direct pendant la lecture. On charge un MP3, WAV ou une vidéo MP4, puis on voit les accords défiler en cases, et une bande d'accords qui défile sous une tête de lecture, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
   <style>
 :root {
@@ -50,29 +50,47 @@ button:disabled { opacity: 0.5; cursor: default; }
 
 .info { display: flex; flex-wrap: wrap; gap: 24px; color: var(--muted); }
 .info strong { color: var(--text); }
-.now { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin: 20px 0; }
 .label { color: var(--muted); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.08em; }
-.chord-big { font-size: 5.5rem; font-weight: 800; color: var(--accent); line-height: 1.1; }
-.chord-next { font-size: 3rem; font-weight: 700; color: var(--accent2); line-height: 1.3; }
-.notes { color: var(--muted); font-size: 1rem; }
 audio { width: 100%; }
 video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
 
-.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
-.bar {
-  background: #262a34; border-radius: 8px; padding: 10px 8px; min-height: 56px;
-  cursor: pointer; position: relative; border: 2px solid transparent;
+/* Bande d'accords qui défile */
+.strip {
+  position: relative; height: 132px; margin: 18px 0 6px; overflow: hidden;
+  background: #171a21; border-radius: 12px; cursor: pointer; user-select: none;
 }
-.bar .num { position: absolute; top: 3px; left: 6px; font-size: 0.65rem; color: var(--muted); }
-.bar .chords { font-size: 1.25rem; font-weight: 700; text-align: center; margin-top: 8px; }
-.bar.current { border-color: var(--accent); }
-.bar.in-loop { background: var(--loop); }
-.bar .progress { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--accent); border-radius: 0 0 0 8px; }
+.track { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
+.cell {
+  position: absolute; top: 18px; bottom: 14px; border-radius: 8px;
+  background: #2a2f3b; border: 1px solid #3a4050;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 2rem; font-weight: 800; color: var(--text); overflow: hidden; white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.cell.repeat { color: #6f7687; font-size: 1.4rem; }
+.cell.nochord { background: #1f232b; color: #555c6b; }
+.cell.past { opacity: 0.45; }
+.cell.active { background: var(--accent); color: #1a1a1a; border-color: var(--accent); }
+.tick { position: absolute; bottom: 4px; width: 2px; height: 6px; background: #4a5060; border-radius: 1px; }
+.tick.bar { height: 12px; background: #8a91a2; }
+.loopzone { pointer-events: none; position: absolute; top: 0; bottom: 0; background: var(--loop); border-left: 2px solid var(--accent2); border-right: 2px solid var(--accent2); }
+.playhead {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px;
+  background: #ff5a5a; box-shadow: 0 0 10px rgba(255, 90, 90, 0.7); pointer-events: none;
+}
+.playhead::before {
+  content: ""; position: absolute; top: 0; left: -6px;
+  border-left: 7.5px solid transparent; border-right: 7.5px solid transparent; border-top: 10px solid #ff5a5a;
+}
+.nowline { color: var(--muted); font-size: 1.05rem; min-height: 1.4em; margin: 4px 0 14px; text-align: center; }
+.nowline strong { color: var(--accent); font-size: 1.3rem; }
+.nowline em { color: var(--accent2); font-style: normal; font-weight: 700; }
+.play { background: var(--accent2); color: #10201e; border: none; font-weight: 700; min-width: 120px; }
+video { margin-top: 12px; }
 
 @media (max-width: 640px) {
-  .now { grid-template-columns: 1fr; }
-  .chord-big { font-size: 4rem; }
-  .grid { grid-template-columns: repeat(2, 1fr); }
+  .strip { height: 110px; }
+  .cell { font-size: 1.6rem; }
 }
 </style>
 </head>
@@ -113,23 +131,18 @@ video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
         <span>Accords principaux : <strong id="mainChords">–</strong></span>
       </div>
 
-      <div class="now">
-        <div class="current">
-          <div class="label">Maintenant</div>
-          <div id="currentChord" class="chord-big">–</div>
-          <div id="currentNotes" class="notes"></div>
-        </div>
-        <div class="next">
-          <div class="label">Ensuite</div>
-          <div id="nextChord" class="chord-next">–</div>
-          <div id="nextIn" class="notes"></div>
-        </div>
-      </div>
-
-      <audio id="audio" controls></audio>
       <video id="video" controls playsinline class="hidden"></video>
 
+      <div id="strip" class="strip" title="Clique sur une case pour y aller">
+        <div id="track" class="track"></div>
+        <div class="playhead"></div>
+      </div>
+      <p id="nowLine" class="nowline"></p>
+
+      <audio id="audio" controls></audio>
+
       <div class="controls">
+        <button id="playBtn" class="play">▶ Lecture</button>
         <label>Vitesse
           <select id="speed">
             <option value="0.5">50 %</option>
@@ -138,15 +151,19 @@ video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
             <option value="1" selected>100 %</option>
           </select>
         </label>
+        <label>Zoom
+          <select id="zoom">
+            <option value="45">Petit</option>
+            <option value="70" selected>Moyen</option>
+            <option value="100">Grand</option>
+          </select>
+        </label>
         <button id="loopA">Début de boucle</button>
         <button id="loopB">Fin de boucle</button>
         <button id="loopClear">Sans boucle</button>
         <span id="loopInfo"></span>
       </div>
-
-      <h2>Grille (4 temps par mesure)</h2>
-      <p class="hint">Clique sur une mesure pour y aller. Maj + clic pour boucler sur des mesures.</p>
-      <div id="grid" class="grid"></div>
+      <p class="hint">Barre d'espace : lecture / pause. Flèches gauche / droite : reculer / avancer d'une mesure.</p>
     </section>
   </main>
 
@@ -465,18 +482,20 @@ video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
 })();
 </script>
   <script>
-// Interface : envoi du fichier, lecture et affichage synchronisé des accords.
+// Interface : choix du fichier, analyse, et bande d'accords qui défile sous une tête de lecture fixe.
 
 const $ = (id) => document.getElementById(id);
 const fileInput = $("file");
 const dropzone = $("dropzone");
-let audio = $("audio"); // élément de lecture actif : <audio> ou <video>
 
+let audio = $("audio"); // élément de lecture actif : <audio> ou <video>
 var analysis = null;
-let bars = [];
+let cells = [];      // cases de la bande : { start, end, label, notes, repeat, el }
+let bars = [];       // débuts de mesure (secondes)
 let loop = { a: null, b: null };
 let selectedFile = null;
-let lastBarIndex = -1;
+let pxPerSec = 140;
+let activeIdx = -1;
 
 const LATIN = { C: "Do", D: "Ré", E: "Mi", F: "Fa", G: "Sol", A: "La", B: "Si" };
 
@@ -519,14 +538,13 @@ dropzone.addEventListener("drop", (e) => selectFile(e.dataTransfer.files[0]));
 $("analyzeBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("analyzeBtn").disabled = true;
-  $("status").textContent = "Analyse en cours… (quelques secondes à une minute selon la longueur)";
+  $("status").textContent = "Analyse en cours…";
   try {
     // L'analyse se fait dans le navigateur : rien à installer, le fichier ne quitte pas l'ordinateur.
     const buf = await selectedFile.arrayBuffer();
-    const data = await window.analyzeAudio(buf, $("vocab").value, (p) => {
+    analysis = await window.analyzeAudio(buf, $("vocab").value, (p) => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
-    analysis = data;
     const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
     audio.pause();
     audio = isVideo ? $("video") : $("audio");
@@ -534,10 +552,9 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("audio").classList.toggle("hidden", isVideo);
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
-    buildBars();
-    render();
     $("player").classList.remove("hidden");
-    $("status").textContent = `Analyse terminée : ${data.chords.length} changements d'accord trouvés.`;
+    render();
+    $("status").textContent = "Analyse terminée. Lance la lecture : les accords défilent sous la ligne rouge.";
   } catch (err) {
     $("status").textContent = `Oups : ${err.message || "ce fichier n'a pas pu être lu."}`;
   } finally {
@@ -546,61 +563,107 @@ $("analyzeBtn").addEventListener("click", async () => {
 });
 
 $("notation").addEventListener("change", () => { if (analysis) render(); });
+$("zoom").addEventListener("change", () => { if (analysis) buildStrip(); });
 
-// ---------- Grille de mesures ----------
-function chordsBetween(start, end) {
-  const minOverlap = 0.15 * (end - start);
-  const labels = [];
+// ---------- Construction de la bande ----------
+// Une case par accord et par mesure : un accord qui dure 2 mesures donne 2 cases.
+function buildCells() {
+  const downbeats = analysis.downbeats || [];
+  bars = downbeats.length && downbeats[0] > 0.3 ? [0, ...downbeats] : [...downbeats];
+  if (!bars.length) bars = [0];
+  const cuts = [...bars, analysis.duration];
+  cells = [];
   for (const c of analysis.chords) {
-    const overlap = Math.min(end, c.end) - Math.max(start, c.start);
-    if (overlap > minOverlap && labels[labels.length - 1] !== c.label) labels.push(c.label);
+    const points = [c.start, ...cuts.filter((t) => t > c.start + 0.05 && t < c.end - 0.05), c.end];
+    points.slice(0, -1).forEach((start, i) => {
+      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0 });
+    });
   }
-  return labels;
 }
 
-function buildBars() {
-  const downbeats = analysis.downbeats || analysis.beats.filter((_, i) => i % 4 === 0);
-  const times = [];
-  if (!downbeats.length || downbeats[0] > 0.5) times.push(0); // intro / levée avant le 1er temps
-  times.push(...downbeats);
-  bars = times.map((start, i) => {
-    const end = i + 1 < times.length ? times[i + 1] : analysis.duration;
-    return { start, end, labels: chordsBetween(start, end) };
-  }).filter((b) => b.end - b.start > 0.05);
-}
-
-function renderGrid() {
-  const grid = $("grid");
-  grid.innerHTML = "";
-  bars.forEach((bar, i) => {
+function buildStrip() {
+  const secPerBeat = analysis.tempo ? 60 / analysis.tempo : 0.5;
+  pxPerSec = parseFloat($("zoom").value) / secPerBeat; // largeur d'un temps = valeur du zoom
+  const track = $("track");
+  track.innerHTML = "";
+  track.style.width = `${analysis.duration * pxPerSec}px`;
+  const frag = document.createDocumentFragment();
+  const barSet = new Set(bars.map((b) => b.toFixed(3)));
+  for (const b of analysis.beats) {
+    const t = document.createElement("div");
+    t.className = barSet.has(b.toFixed(3)) ? "tick bar" : "tick";
+    t.style.left = `${b * pxPerSec}px`;
+    frag.appendChild(t);
+  }
+  cells.forEach((cell, i) => {
     const el = document.createElement("div");
-    el.className = "bar";
+    el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "");
+    el.style.left = `${cell.start * pxPerSec + 2}px`;
+    el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
+    el.textContent = cell.repeat ? "%" : formatChord(cell.label);
+    if (cell.repeat) el.title = `${formatChord(cell.label)} (répété)`;
     el.dataset.index = i;
-    el.innerHTML = `<span class="num">${i + 1}</span>
-      <div class="chords">${bar.labels.map(formatChord).join(" · ") || "–"}</div>
-      <div class="progress"></div>`;
-    el.addEventListener("click", (e) => onBarClick(i, e.shiftKey));
-    grid.appendChild(el);
+    cell.el = el;
+    frag.appendChild(el);
   });
-  lastBarIndex = -1;
+  const zone = document.createElement("div");
+  zone.className = "loopzone hidden";
+  zone.id = "loopZone";
+  frag.appendChild(zone);
+  track.appendChild(frag);
+  activeIdx = -1;
   updateLoopDisplay();
+  tick(true);
 }
 
-function onBarClick(i, shift) {
-  const bar = bars[i];
-  if (shift) {
-    if (loop.a === null || loop.b !== null) { loop = { a: bar.start, b: null }; }
-    else {
-      const first = Math.min(loop.a, bar.start);
-      const lastBar = bars.find((b) => b.start === Math.max(loop.a, bar.start));
-      loop = { a: first, b: lastBar.end };
-      audio.currentTime = first;
-    }
-    updateLoopDisplay();
+// Clic sur la bande : aller à cet endroit.
+$("strip").addEventListener("click", (e) => {
+  if (!analysis) return;
+  const cellEl = e.target.closest(".cell");
+  if (cellEl) {
+    audio.currentTime = cells[cellEl.dataset.index].start;
   } else {
-    audio.currentTime = bar.start;
+    const rect = $("strip").getBoundingClientRect();
+    const t = audio.currentTime + (e.clientX - rect.left - rect.width / 2) / pxPerSec;
+    audio.currentTime = Math.max(0, Math.min(analysis.duration, t));
   }
+  tick(true);
+});
+
+// ---------- Lecture ----------
+function togglePlay() {
+  if (audio.paused) audio.play().catch(() => {});
+  else audio.pause();
 }
+$("playBtn").addEventListener("click", togglePlay);
+["audio", "video"].forEach((id) => {
+  const el = $(id);
+  el.addEventListener("play", () => { $("playBtn").textContent = "❚❚ Pause"; });
+  el.addEventListener("pause", () => { $("playBtn").textContent = "▶ Lecture"; });
+  el.addEventListener("loadedmetadata", (e) => {
+    e.target.playbackRate = parseFloat($("speed").value);
+    e.target.preservesPitch = true; // ralentir sans changer la hauteur des notes
+  });
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!analysis || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+    e.preventDefault();
+    const t = audio.currentTime;
+    const cur = Math.max(0, bars.filter((b) => b <= t + 0.05).length - 1);
+    let target;
+    if (e.code === "ArrowRight") target = bars[cur + 1];
+    else target = t - bars[cur] > 0.5 ? bars[cur] : bars[Math.max(0, cur - 1)];
+    if (target !== undefined) audio.currentTime = target;
+  }
+});
+
+$("speed").addEventListener("change", () => {
+  audio.playbackRate = parseFloat($("speed").value);
+  audio.preservesPitch = true;
+});
 
 // ---------- Boucle ----------
 $("loopA").addEventListener("click", () => { loop.a = audio.currentTime; if (loop.b !== null && loop.b <= loop.a) loop.b = null; updateLoopDisplay(); });
@@ -608,26 +671,19 @@ $("loopB").addEventListener("click", () => { if (loop.a !== null && audio.curren
 $("loopClear").addEventListener("click", () => { loop = { a: null, b: null }; updateLoopDisplay(); });
 
 function updateLoopDisplay() {
-  const info = loop.a === null ? "" :
+  $("loopInfo").textContent = loop.a === null ? "" :
     loop.b === null ? `Boucle à partir de ${formatTime(loop.a)}…` :
     `Boucle : ${formatTime(loop.a)} → ${formatTime(loop.b)}`;
-  $("loopInfo").textContent = info;
-  document.querySelectorAll(".bar").forEach((el) => {
-    const bar = bars[el.dataset.index];
-    const inLoop = loop.a !== null && loop.b !== null && bar.start >= loop.a - 0.01 && bar.end <= loop.b + 0.01;
-    el.classList.toggle("in-loop", inLoop);
-  });
+  const zone = $("loopZone");
+  if (!zone) return;
+  const show = loop.a !== null;
+  zone.classList.toggle("hidden", !show);
+  if (show) {
+    const end = loop.b !== null ? loop.b : loop.a + 0.05;
+    zone.style.left = `${loop.a * pxPerSec}px`;
+    zone.style.width = `${(end - loop.a) * pxPerSec}px`;
+  }
 }
-
-// ---------- Vitesse ----------
-$("speed").addEventListener("change", () => {
-  audio.playbackRate = parseFloat($("speed").value);
-  audio.preservesPitch = true; // ralentir sans changer la hauteur des notes
-});
-["audio", "video"].forEach((id) => $(id).addEventListener("loadedmetadata", (e) => {
-  e.target.playbackRate = parseFloat($("speed").value);
-  e.target.preservesPitch = true;
-}));
 
 // ---------- Affichage synchronisé ----------
 function render() {
@@ -635,51 +691,48 @@ function render() {
   $("keyInfo").textContent = `${formatNote(key.root)} ${key.mode === "major" ? "majeur" : "mineur"}`;
   $("tempoInfo").textContent = analysis.tempo ? `${Math.round(analysis.tempo)} BPM` : "non détecté";
   $("mainChords").textContent = analysis.main_chords.slice(0, 6).map(formatChord).join(", ") || "–";
-  renderGrid();
-  tick(true);
+  buildCells();
+  buildStrip();
 }
 
 function tick(force = false) {
-  if (!analysis) return;
-  const t = audio.currentTime;
+  if (!analysis || !cells.length) return;
+  let t = audio.currentTime;
+  if (loop.a !== null && loop.b !== null && t >= loop.b) { audio.currentTime = loop.a; t = loop.a; }
 
-  if (loop.a !== null && loop.b !== null && t >= loop.b) audio.currentTime = loop.a;
+  const stripW = $("strip").clientWidth;
+  $("track").style.transform = `translateX(${stripW / 2 - t * pxPerSec}px)`;
 
-  const idx = analysis.chords.findIndex((c) => t >= c.start && t < c.end);
-  const cur = analysis.chords[idx];
-  let next = null;
-  for (let j = idx + 1; j < analysis.chords.length; j++) {
-    if (analysis.chords[j].label !== "N") { next = analysis.chords[j]; break; }
+  let idx = cells.findIndex((c) => t >= c.start && t < c.end);
+  if (idx < 0 && t >= cells[cells.length - 1].end) idx = cells.length - 1;
+  if (idx !== activeIdx || force) {
+    cells.forEach((c, i) => {
+      c.el.classList.toggle("active", i === idx);
+      c.el.classList.toggle("past", i < idx);
+    });
+    activeIdx = idx;
   }
 
-  $("currentChord").textContent = cur ? formatChord(cur.label) : "–";
-  $("currentNotes").textContent = cur && cur.notes.length ? "Notes : " + cur.notes.map(formatNote).join(" – ") : "";
-  $("nextChord").textContent = next ? formatChord(next.label) : "–";
+  // Ligne d'aide : accord actuel, ses notes, et le prochain changement.
+  const cur = idx >= 0 ? cells[idx] : null;
+  let next = null;
+  for (let j = idx + 1; j < cells.length; j++) {
+    if (cells[j].label !== "N" && (!cur || cells[j].label !== cur.label)) { next = cells[j]; break; }
+  }
+  let html = "";
+  if (cur && cur.label !== "N") {
+    html += `Accord : <strong>${formatChord(cur.label)}</strong> (${cur.notes.map(formatNote).join(" – ")})`;
+  }
   if (next) {
     const beatsLeft = analysis.beats.filter((b) => b > t && b < next.start - 0.05).length + 1;
-    $("nextIn").textContent = `dans ${beatsLeft} temps`;
-  } else {
-    $("nextIn").textContent = "";
+    html += `${html ? "  ·  " : ""}Prochain : <em>${formatChord(next.label)}</em> dans ${beatsLeft} temps`;
   }
-
-  const barIdx = bars.findIndex((b) => t >= b.start && t < b.end);
-  const barEls = document.querySelectorAll(".bar");
-  if (barIdx !== lastBarIndex || force) {
-    barEls.forEach((el) => { el.classList.remove("current"); el.querySelector(".progress").style.width = "0"; });
-    if (barIdx >= 0) {
-      barEls[barIdx].classList.add("current");
-      if (!audio.paused) barEls[barIdx].scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
-    lastBarIndex = barIdx;
-  }
-  if (barIdx >= 0) {
-    const b = bars[barIdx];
-    barEls[barIdx].querySelector(".progress").style.width = `${(100 * (t - b.start)) / (b.end - b.start)}%`;
-  }
+  if ($("nowLine").innerHTML !== html) $("nowLine").innerHTML = html;
 }
 
-function loopFrame() { tick(); requestAnimationFrame(loopFrame); }
-requestAnimationFrame(loopFrame);
+function frame() { tick(); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+window.addEventListener("resize", () => tick(true));
 </script>
 </body>
 </html>
