@@ -1082,6 +1082,39 @@ fileInput.addEventListener("change", () => selectFile(fileInput.files[0]));
 dropzone.addEventListener("drop", (e) => selectFile(e.dataTransfer.files[0]));
 
 // ---------- Analyse ----------
+
+// Dans la page en ligne (claude.ai), les adresses « blob: » sont détournées et le lecteur
+// ne peut pas les lire : on donne alors le fichier au lecteur sous forme d'adresse « data: ».
+const IN_ARTIFACT = /claudeusercontent|claude\.ai/.test(location.hostname);
+function readAsDataURL(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+}
+async function useDataUrl(el, file) {
+  const t = el.currentTime || 0;
+  el.dataset.fallback = "1";
+  el.src = await readAsDataURL(file);
+  el.load();
+  if (t) el.currentTime = t;
+}
+function setMediaSource(el, file) {
+  if (el.src && el.src.startsWith("blob:")) URL.revokeObjectURL(el.src);
+  delete el.dataset.fallback;
+  let url = null;
+  try { url = URL.createObjectURL(file); } catch (e) { url = null; }
+  if (!url || !url.startsWith("blob:") || IN_ARTIFACT) { useDataUrl(el, file).catch(() => {}); return; }
+  el.src = url;
+  // Si le navigateur refuse l'adresse blob, on retente automatiquement avec la méthode de secours.
+  el.addEventListener("error", function once() {
+    el.removeEventListener("error", once);
+    if (!el.dataset.fallback && selectedFile === file) useDataUrl(el, file).catch(() => {});
+  });
+}
+
 $("analyzeBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("analyzeBtn").disabled = true;
@@ -1092,8 +1125,7 @@ $("analyzeBtn").addEventListener("click", async () => {
   audio = isVideo ? $("video") : $("audio");
   $("video").classList.toggle("hidden", !isVideo);
   $("audio").classList.toggle("hidden", isVideo);
-  if (audio.src) URL.revokeObjectURL(audio.src);
-  audio.src = URL.createObjectURL(selectedFile);
+  setMediaSource(audio, selectedFile);
   analysis = null;
   cells = [];
   $("track").innerHTML = "";
@@ -1210,7 +1242,7 @@ function togglePlay() {
   } else audio.pause();
 }
 ["audio", "video"].forEach((id) => $(id).addEventListener("error", () => {
-  if ($(id).src) $("status").textContent = "Ce navigateur n'arrive pas à lire ce fichier. Essaie Chrome ou Edge, ou un MP3 / MP4.";
+  if ($(id).src && $(id).dataset.fallback) $("status").textContent = "Ce navigateur n'arrive pas à lire ce fichier. Essaie Chrome ou Edge, ou un MP3 / MP4.";
 }));
 // En cas d'erreur inattendue, on l'affiche pour pouvoir la signaler.
 window.addEventListener("error", (e) => { $("status").textContent = `Erreur : ${e.message}`; });
@@ -1471,7 +1503,10 @@ let lastStems = null;
       if (r.ok && (await r.json()).separation) serverMode = true;
     } catch (e) { /* pas de serveur : version navigateur */ }
   }
-  if (!serverMode) {
+  if (!serverMode && IN_ARTIFACT) {
+    $("sepHint").textContent = "La séparation des pistes ne fonctionne pas dans cette page en ligne (elle doit télécharger le modèle Demucs, ce que la page en ligne interdit). Utilise le fichier detecteur-accords.html téléchargé et ouvert par double-clic dans Chrome ou Edge, ou le logiciel Windows : la séparation y fonctionne.";
+    $("separateBtn").classList.add("hidden");
+  } else if (!serverMode) {
     $("sepHint").textContent = "Sépare le morceau en basse, batterie, clavier, guitare, voix et autres, puis recalcule les accords à partir de la basse isolée et des instruments sans batterie ni voix. Le premier usage télécharge le modèle (~136 Mo, une seule fois). Compte quelques minutes pour une chanson : laisse la page ouverte.";
   }
 })();
