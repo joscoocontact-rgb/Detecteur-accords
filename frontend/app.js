@@ -27,6 +27,32 @@ function formatChord(label) {
   return m ? formatNote(m[1]) + m[2] : label;
 }
 
+// Une couleur fixe par accord : la fondamentale donne la teinte (Do = vert, Ré = rouge…),
+// un accord mineur prend une version plus sombre de la même teinte.
+const PC = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+const ROOT_COLORS = [
+  [130, 55, 42], // Do : vert
+  [170, 60, 38], // Do♯ / Ré♭ : turquoise
+  [0, 72, 52],   // Ré : rouge
+  [345, 55, 42], // Ré♯ / Mi♭ : bordeaux
+  [50, 90, 52],  // Mi : jaune
+  [215, 72, 54], // Fa : bleu
+  [192, 75, 42], // Fa♯ / Sol♭ : cyan
+  [28, 90, 55],  // Sol : orange
+  [245, 50, 58], // Sol♯ / La♭ : indigo
+  [275, 55, 56], // La : violet
+  [300, 45, 45], // La♯ / Si♭ : magenta
+  [325, 72, 60], // Si : rose
+];
+function chordColor(label) {
+  const m = label && label.match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return null;
+  const [h, sat, l] = ROOT_COLORS[PC[m[1]]];
+  const minor = m[2].startsWith("m") && !m[2].startsWith("maj");
+  const light = minor ? l - 16 : l;
+  return { bg: `hsl(${h} ${sat}% ${light}%)`, ink: light >= 50 && h >= 20 && h <= 60 ? "#1a1a1a" : "#ffffff" };
+}
+
 function formatTime(t) {
   const m = Math.floor(t / 60);
   const s = Math.floor(t % 60).toString().padStart(2, "0");
@@ -116,9 +142,11 @@ function buildStrip() {
     el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "");
     el.style.left = `${cell.start * pxPerSec + 2}px`;
     el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
-    // Le nom de l'accord est toujours affiché (plus discret quand il continue d'une mesure à l'autre).
-    el.textContent = formatChord(cell.label);
-    if (cell.repeat) el.title = `${formatChord(cell.label)} (suite de la mesure précédente)`;
+    // Nom de l'accord dans la première case seulement ; les cases suivantes gardent sa couleur.
+    el.textContent = cell.repeat ? "" : formatChord(cell.label);
+    el.title = formatChord(cell.label);
+    const col = chordColor(cell.label);
+    if (col) { el.style.background = col.bg; el.style.color = col.ink; el.style.borderColor = col.bg; }
     el.dataset.index = i;
     cell.el = el;
     frag.appendChild(el);
@@ -238,11 +266,11 @@ function tick(force = false) {
   }
   let html = "";
   if (cur && cur.label !== "N") {
-    html += `Accord : <strong>${formatChord(cur.label)}</strong> (${cur.notes.map(formatNote).join(" – ")})`;
+    html += `Accord : <strong style="color:${chordColor(cur.label).bg}">${formatChord(cur.label)}</strong> (${cur.notes.map(formatNote).join(" – ")})`;
   }
   if (next) {
     const beatsLeft = analysis.beats.filter((b) => b > t && b < next.start - 0.05).length + 1;
-    html += `${html ? "  ·  " : ""}Prochain : <em>${formatChord(next.label)}</em> dans ${beatsLeft} temps`;
+    html += `${html ? "  ·  " : ""}Prochain : <em style="color:${chordColor(next.label).bg}">${formatChord(next.label)}</em> dans ${beatsLeft} temps`;
   }
   if ($("nowLine").innerHTML !== html) $("nowLine").innerHTML = html;
 }
