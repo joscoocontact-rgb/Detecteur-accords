@@ -900,33 +900,40 @@ dropzone.addEventListener("drop", (e) => selectFile(e.dataTransfer.files[0]));
 $("analyzeBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("analyzeBtn").disabled = true;
-  $("status").textContent = "Analyse en cours…";
+  $("status").textContent = "Analyse en cours… (tu peux déjà lancer la lecture)";
+  // Le lecteur est prêt tout de suite : on peut écouter pendant que l'analyse tourne.
+  const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
+  audio.pause();
+  audio = isVideo ? $("video") : $("audio");
+  $("video").classList.toggle("hidden", !isVideo);
+  $("audio").classList.toggle("hidden", isVideo);
+  if (audio.src) URL.revokeObjectURL(audio.src);
+  audio.src = URL.createObjectURL(selectedFile);
+  analysis = null;
+  cells = [];
+  $("track").innerHTML = "";
+  $("nowLine").textContent = "Analyse des accords en cours…";
+  $("player").classList.remove("hidden");
   try {
     // L'analyse se fait dans le navigateur : rien à installer, le fichier ne quitte pas l'ordinateur.
     const buf = await selectedFile.arrayBuffer();
     analysis = await window.analyzeAudio(buf, $("vocab").value, (p) => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
-    const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
-    audio.pause();
-    audio = isVideo ? $("video") : $("audio");
-    $("video").classList.toggle("hidden", !isVideo);
-    $("audio").classList.toggle("hidden", isVideo);
-    audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
     if (typeof clearStems === "function") { clearStems(); sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
     undoStack = [];
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     const saved = loadEdits();
     if (saved) analysis.chords = saved;
-    $("player").classList.remove("hidden");
     render();
     updateEditButtons();
     $("status").textContent = saved
       ? "Analyse terminée. Tes corrections précédentes pour ce morceau ont été rechargées."
       : "Analyse terminée. Lance la lecture : les accords défilent sous la ligne rouge.";
   } catch (err) {
-    $("status").textContent = `Oups : ${err.message || "ce fichier n'a pas pu être lu."}`;
+    $("status").textContent = `Oups : l'analyse a échoué (${err.message || "fichier illisible"}). La lecture reste possible.`;
+    $("nowLine").textContent = "";
   } finally {
     $("analyzeBtn").disabled = false;
   }
@@ -1011,9 +1018,18 @@ $("strip").addEventListener("click", (e) => {
 
 // ---------- Lecture ----------
 function togglePlay() {
-  if (audio.paused) audio.play().catch(() => {});
-  else audio.pause();
+  if (audio.paused) {
+    audio.play().catch((err) => {
+      $("status").textContent = `La lecture n'a pas pu démarrer : ${err.message}. Essaie le bouton ▶ du lecteur, ou ouvre le fichier dans Chrome ou Edge.`;
+    });
+  } else audio.pause();
 }
+["audio", "video"].forEach((id) => $(id).addEventListener("error", () => {
+  if ($(id).src) $("status").textContent = "Ce navigateur n'arrive pas à lire ce fichier. Essaie Chrome ou Edge, ou un MP3 / MP4.";
+}));
+// En cas d'erreur inattendue, on l'affiche pour pouvoir la signaler.
+window.addEventListener("error", (e) => { $("status").textContent = `Erreur : ${e.message}`; });
+window.addEventListener("unhandledrejection", (e) => { $("status").textContent = `Erreur : ${e.reason && e.reason.message || e.reason}`; });
 $("playBtn").addEventListener("click", togglePlay);
 ["audio", "video"].forEach((id) => {
   const el = $(id);
@@ -1026,7 +1042,7 @@ $("playBtn").addEventListener("click", togglePlay);
 });
 
 document.addEventListener("keydown", (e) => {
-  if (!analysis || !$("editor").classList.contains("hidden") || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
+  if (!$("player") || $("player").classList.contains("hidden") || !$("editor").classList.contains("hidden") || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
   if (e.code === "Space") { e.preventDefault(); togglePlay(); }
   if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
     e.preventDefault();
