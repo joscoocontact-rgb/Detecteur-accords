@@ -91,6 +91,11 @@
       }
     }
     const chroma = Array.from({ length: nFrames }, () => new Float64Array(12));
+    const chromaLin = Array.from({ length: nFrames }, () => new Float64Array(12)); // pour le tempo
+    // Spectre (zone des notes) gardé pour séparer harmonique / percussions.
+    let kLo = 0, kHi = 0;
+    for (let k = 1; k < N / 2; k++) if (binPc[k] >= 0) { if (!kLo) kLo = k; kHi = k; }
+    const K = kHi - kLo + 1, spec = new Float32Array(nFrames * K);
     const onset = new Float64Array(nFrames), rms = new Float64Array(nFrames);
     let prevLog = new Float64Array(N / 2);
     const re = new Float64Array(N), im = new Float64Array(N);
@@ -100,19 +105,45 @@
       for (let i = 0; i < N; i++) { const v = y[off + i] || 0; re[i] = v * win[i]; im[i] = 0; e += v * v; }
       rms[t] = Math.sqrt(e / N);
       fft(re, im);
-      const c = chroma[t];
       let flux = 0;
       const curLog = new Float64Array(N / 2);
       for (let k = 1; k < N / 2; k++) {
         const mag = Math.hypot(re[k], im[k]);
-        if (binPc[k] >= 0) c[binPc[k]] += binW[k] * Math.log1p(mag);
+        if (k >= kLo && k <= kHi) spec[t * K + k - kLo] = mag;
         curLog[k] = Math.log1p(10 * mag);
         const d = curLog[k] - prevLog[k];
         if (d > 0 && k < 1200) flux += d;
       }
       onset[t] = t ? flux : 0;
       prevLog = curLog;
-      if (t % 400 === 0) { onProgress && onProgress(0.1 + (0.6 * t) / nFrames); await tick(); }
+      if (t % 400 === 0) { onProgress && onProgress(0.1 + (0.4 * t) / nFrames); await tick(); }
+    }
+    // Séparation harmonique / percussive (comme HPSS) : un son tenu (note) est stable dans
+    // le temps, une percussion est étalée sur toutes les fréquences. On garde la partie tenue.
+    const cfg = window.__cfg || {};
+    const HW = cfg.hw || 8, PW = cfg.pw || 8; // demi-fenêtres (trames, cases)
+    const buf = new Float32Array(2 * Math.max(HW, PW) + 1);
+    const med = (n) => { const a = buf.subarray(0, n).sort(); return a[n >> 1]; };
+    const harm = new Float32Array(K);
+    for (let t = 0; t < nFrames; t++) {
+      const t0 = Math.max(0, t - HW), t1 = Math.min(nFrames - 1, t + HW);
+      for (let j = 0; j < K; j++) {
+        let n = 0;
+        for (let u = t0; u <= t1; u++) buf[n++] = spec[u * K + j];
+        harm[j] = med(n);
+      }
+      const c = chroma[t], row = t * K;
+      for (let j = 0; j < K; j++) {
+        let n = 0;
+        for (let v = Math.max(0, j - PW); v <= Math.min(K - 1, j + PW); v++) buf[n++] = spec[row + v];
+        const perc = med(n), h = harm[j];
+        const mask = cfg.nohpss ? 1 : (h * h) / (h * h + perc * perc + 1e-12);
+        const m = spec[row + j] * mask;
+        const k = j + kLo;
+        c[binPc[k]] += binW[k] * (cfg.compress === "log" ? Math.log1p(m) : cfg.compress === "none" ? m : Math.sqrt(m));
+        chromaLin[t][binPc[k]] += binW[k] * m;
+      }
+      if (t % 300 === 0) { onProgress && onProgress(0.5 + (0.2 * t) / nFrames); await tick(); }
     }
     // Onset : on retire la moyenne locale.
     const w = 16, env = new Float64Array(nFrames);
@@ -125,39 +156,66 @@
     for (const v of env) sd += v * v;
     sd = Math.sqrt(sd / nFrames) || 1;
     for (let t = 0; t < nFrames; t++) env[t] /= sd;
-    return { chroma, onset: env, rms, nFrames };
+    return { chroma, chromaLin, onset: env, rms, nFrames };
   }
 
   // Chroma de la basse (30-250 Hz) : la note la plus grave indique souvent la fondamentale de l'accord.
+  // Basse : pour chaque note grave possible (Mi1 à Mi3), on additionne l'énergie de sa
+  // fréquence et de ses harmoniques (x2, x3, x4). La note qui sonne le plus fort ainsi est
+  // la note jouée par la basse. Les sons brefs (grosse caisse) sont retirés avant.
   async function bassFeatures(y) {
-    const NB = 16384, HB = 2048, fft = makeFFT(NB);
+    const cfg = window.__cfg || {};
+    const NB = cfg.nb || 8192, HB = 1024, fft = makeFFT(NB);
     const n = Math.max(1, Math.floor((y.length - NB) / HB) + 1);
     const win = new Float64Array(NB);
     for (let i = 0; i < NB; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / NB);
-    const kMax = Math.ceil((260 * NB) / SR), pcs = [], ws = [];
-    for (let k = 0; k <= kMax; k++) {
-      const f = (k * SR) / NB;
-      if (f < 30 || f > 250) { pcs.push(-1); ws.push(0); continue; }
-      const midi = 69 + 12 * Math.log2(f / 440);
-      pcs.push(((Math.round(midi) % 12) + 12) % 12);
-      ws.push(Math.cos(Math.PI * (midi - Math.round(midi))) ** 2);
-    }
-    const out = [], times = [];
+    const kMax = Math.ceil((4 * 170 * NB) / SR) + 2;
+    const mags = [], times = [];
     const re = new Float64Array(NB), im = new Float64Array(NB);
     for (let t = 0; t < n; t++) {
       const off = t * HB;
       for (let i = 0; i < NB; i++) { re[i] = (y[off + i] || 0) * win[i]; im[i] = 0; }
       fft(re, im);
-      const c = new Float64Array(12);
-      for (let k = 0; k <= kMax; k++) if (pcs[k] >= 0) c[pcs[k]] += ws[k] * Math.hypot(re[k], im[k]);
-      out.push(c);
+      const m = new Float32Array(kMax + 1);
+      for (let k = 0; k <= kMax; k++) m[k] = Math.hypot(re[k], im[k]);
+      mags.push(m);
       times.push((off + NB / 2) / SR);
       if (t % 100 === 0) await tick();
+    }
+    const HW = 4, buf = new Float32Array(2 * HW + 1);
+    const H = [1, 0.8, 0.6, 0.4];
+    const out = [];
+    const clean = new Float32Array(kMax + 1);
+    for (let t = 0; t < n; t++) {
+      for (let k = 0; k <= kMax; k++) {
+        let q = 0;
+        for (let u = Math.max(0, t - HW); u <= Math.min(n - 1, t + HW); u++) buf[q++] = mags[u][k];
+        clean[k] = Math.min(mags[t][k], buf.subarray(0, q).sort()[q >> 1]);
+      }
+      const at = (f) => { const x = (f * NB) / SR, k = Math.floor(x), fr = x - k; return (1 - fr) * clean[k] + fr * clean[k + 1]; };
+      const c = new Float64Array(12);
+      let best = -1, bestV = 0;
+      const sal = [];
+      for (let midi = 28; midi <= 52; midi++) {
+        const f0 = 440 * 2 ** ((midi - 69) / 12);
+        let v = 0;
+        H.forEach((w, h) => { v += w * at(f0 * (h + 1)); });
+        sal.push(v);
+        if (v > bestV) { bestV = v; best = midi; }
+      }
+      // La note gagnante compte pleinement, les autres un peu.
+      sal.forEach((v, i) => { const pc = (28 + i) % 12; c[pc] = Math.max(c[pc], (28 + i === best ? 1 : 0.3) * v); });
+      out.push(c);
+      if (t % 200 === 0) await tick();
     }
     return { bass: out, times };
   }
 
-  function estimateTempo(env) {
+  // Choix du tempo : parmi plusieurs candidats (tempo trouvé, double, moitié, 3/4, 4/3…),
+  // on garde celui dont les temps tombent juste avec le rythme des changements d'accords
+  // (un accord dure en général 2, 4 ou 8 temps). Ça évite de prendre un motif rythmique
+  // de percussions (ex. en amapiano) pour le tempo.
+  function chooseTempo(env, chroma) {
     const fps = SR / HOP;
     const acf = (bpm) => {
       const lag = (60 * fps) / bpm, l0 = Math.floor(lag), fr = lag - l0;
@@ -165,20 +223,58 @@
       for (let t = l0 + 1; t < env.length; t++) ac += env[t] * ((1 - fr) * env[t - l0] + fr * env[t - l0 - 1]);
       return ac / (env.length - l0);
     };
-    let best = 0, bestBpm = 120;
+    // Courbe de changement harmonique : différence de chroma entre la demi-seconde avant et après.
+    const n = chroma.length, w = Math.round(0.25 * fps);
+    const norm = chroma.map((c) => { const m = Math.hypot(...c) || 1; return c.map((v) => v / m); });
+    const cum = [new Float64Array(12)];
+    for (let t = 0; t < n; t++) { const r = cum[t].slice(); for (let p = 0; p < 12; p++) r[p] += norm[t][p]; cum.push(r); }
+    const nov = new Float64Array(n);
+    for (let t = w; t < n - w; t++) {
+      let d = 0;
+      for (let p = 0; p < 12; p++) { const a = cum[t][p] - cum[t - w][p], b = cum[t + w][p] - cum[t][p]; d += (a - b) ** 2; }
+      nov[t] = Math.sqrt(d) / w;
+    }
+    const mean = nov.reduce((a, b) => a + b, 0) / n;
+    for (let t = 0; t < n; t++) nov[t] = Math.max(0, nov[t] - mean);
+    const nacf = (lag) => {
+      const l0 = Math.floor(lag), fr = lag - l0;
+      let s = 0;
+      for (let t = l0 + 1; t < n; t++) s += nov[t] * ((1 - fr) * nov[t - l0] + fr * nov[t - l0 - 1]);
+      return s / (n - l0);
+    };
+    // « Peigne » : avec le bon tempo, les changements d'accords reviennent toutes les
+    // 4 temps (une mesure), et aussi toutes les 2 ou 8 temps.
+    const comb = (bpm) => {
+      const b = (60 * fps) / bpm;
+      return 0.5 * nacf(2 * b) + nacf(4 * b) + 0.5 * nacf(8 * b) + 0.25 * nacf(16 * b);
+    };
+
+    // Candidats : maximum de l'autocorrélation (avec préférence autour de 110 BPM) et variantes.
+    let best = 0, base = 120;
     for (let bpm = 60; bpm <= 200; bpm += 0.5) {
-      const prior = Math.exp(-0.5 * Math.log2(bpm / 120) ** 2 / 0.6 ** 2);
-      const v = acf(bpm) * prior;
-      if (v > best) { best = v; bestBpm = bpm; }
+      const v = acf(bpm) * Math.exp(-0.5 * Math.log2(bpm / 110) ** 2 / 0.6 ** 2);
+      if (v > best) { best = v; base = bpm; }
     }
-    // Tempo rapide : si la moitié est presque aussi nette, c'est souvent le vrai tempo
-    // (on compte les croches au lieu des noires).
-    if (bestBpm > 140) {
-      let hb = bestBpm / 2, hv = -Infinity;
-      for (let d = -2; d <= 2; d += 0.5) { const v = acf(bestBpm / 2 + d); if (v > hv) { hv = v; hb = bestBpm / 2 + d; } }
-      if (hv >= 0.6 * acf(bestBpm)) bestBpm = hb;
+    const cands = new Set();
+    for (const r of [1, 0.5, 2, 0.75, 4 / 3, 2 / 3, 1.5]) {
+      const c = base * r;
+      if (c < 60 || c > 180) continue;
+      // affiner localement
+      let bb = c, bv = -Infinity;
+      for (let d = -3; d <= 3; d += 0.5) { const v = acf(c + d); if (v > bv) { bv = v; bb = c + d; } }
+      cands.add(bb);
     }
-    return (60 * fps) / bestBpm; // en trames
+    const acfBase = acf(base) || 1;
+    const combs = new Map([...cands].map((c) => [c, Math.max(0, comb(c))]));
+    const combMax = Math.max(...combs.values()) || 1;
+    // (une valeur négative ou nulle veut dire : ne colle pas du tout)
+    let pick = base, pickScore = -Infinity;
+    for (const c of cands) {
+      const prior = Math.exp(-0.5 * Math.log2(c / 110) ** 2 / 0.8 ** 2);
+      const score = Math.sqrt(Math.max(0, acf(c)) / acfBase) * prior * (combs.get(c) / combMax) ** 3;
+      if (score > pickScore) { pickScore = score; pick = c; }
+    }
+    return (60 * fps) / pick;
   }
 
   // Suivi des temps par programmation dynamique (Ellis 2007).
@@ -256,13 +352,13 @@
     const duration = y.length / SR;
     if (duration < 1) throw new Error("Le morceau est trop court (moins d'une seconde).");
     onProgress && onProgress(0.1);
-    const { chroma, onset, rms, nFrames } = await features(y, onProgress);
+    const { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
     onProgress && onProgress(0.72);
     await tick();
     const { bass, times: bassTimes } = await bassFeatures(y);
     onProgress && onProgress(0.8);
 
-    const period = estimateTempo(onset);
+    const period = chooseTempo(onset, chromaLin);
     let beatFrames = trackBeats(onset, period);
     let tempo = (60 * SR) / HOP / period;
     if (beatFrames.length > 8) {
@@ -312,12 +408,27 @@
     const tpl = buildTemplates(vocab);
     const maxE = Math.max(...segEnergy) || 1;
     const T = segChroma.length, beta = 25;
-    const BASS_W = 0.3;
+    // Basse lissée sur plusieurs temps : une note de passage brève compte peu,
+    // la note sur laquelle la basse revient (la fondamentale) compte beaucoup.
+    const BW = (window.__cfg && window.__cfg.bassWin !== undefined) ? window.__cfg.bassWin : 2;
+    const segBassS = segBass.map((_, i) => {
+      const acc = new Float64Array(12);
+      for (let j = Math.max(0, i - BW); j <= Math.min(segBass.length - 1, i + BW); j++) {
+        const w = 1 / (1 + Math.abs(j - i));
+        for (let p = 0; p < 12; p++) acc[p] += w * segBass[j][p];
+      }
+      const m = Math.max(...acc) || 1;
+      return acc.map((v) => v / m);
+    });
+    const BASS_W = (window.__cfg && window.__cfg.bassW !== undefined) ? window.__cfg.bassW : 0.4;
     const scores = tpl.map((tp) => segChroma.map((c, i) => {
       const nrm = Math.hypot(...c) || 1e-9;
       let d = 0;
       for (let p = 0; p < 12; p++) d += tp.v[p] * c[p];
-      return d / nrm - tp.pen + BASS_W * segBass[i][tp.root];
+      // La basse joue surtout la fondamentale, parfois la tierce ou la quinte (renversements).
+      const bs = segBassS[i], third = tp.q.startsWith("m") && !tp.q.startsWith("maj") ? 3 : 4;
+      const bassFit = Math.max(bs[tp.root], 0.5 * bs[(tp.root + third) % 12], 0.6 * bs[(tp.root + 7) % 12]);
+      return d / nrm - tp.pen + BASS_W * bassFit;
     }));
     scores.push(segEnergy.map((e) => Math.min(1, Math.max(0, 1 - e / maxE / 0.08))));
     const logp = scores.map((r) => new Float64Array(T));

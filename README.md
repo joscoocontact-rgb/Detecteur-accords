@@ -53,9 +53,9 @@ L'API répond sur <http://localhost:8000/api/analyze>.
 ## Comment ça marche (en bref)
 
 1. On sépare la partie harmonique (instruments, voix) de la partie percussive (batterie).
-2. On repère les temps du morceau, puis l'énergie de chacune des 12 notes sur chaque temps.
+2. On repère les temps du morceau. Le tempo est choisi pour que les changements d'accords tombent sur des temps entiers (2, 4, 8 temps), ce qui évite de confondre le tempo avec un motif de percussions. Puis on mesure l'énergie de chacune des 12 notes sur chaque temps, en retirant les percussions.
 3. On compare ces notes à des « gabarits » d'accords (Do majeur = Do, Mi, Sol…) et on lisse le résultat pour éviter que l'accord change à chaque temps.
-4. La note la plus grave (la basse) aide à trouver la fondamentale de l'accord.
+4. **La basse pilote la fondamentale** : pour chaque note grave possible, on additionne l'énergie de sa fréquence et de ses harmoniques, après avoir retiré la grosse caisse. La note que la basse tient le plus longtemps sur quelques temps donne la fondamentale (les notes de passage brèves comptent peu, les renversements sont acceptés).
 5. Les changements d'accord sont favorisés sur le 1er temps de la mesure (un peu sur le 3e), et un accord doit durer au moins 2 temps : ça évite les accords parasites causés par la mélodie ou les notes de passage.
 6. La tonalité combine les notes les plus présentes et les accords trouvés (I, IV, V…).
 

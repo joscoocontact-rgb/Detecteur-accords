@@ -11,5 +11,5 @@ python scripts/benchmark/generate_songs.py
 python scripts/benchmark/run_benchmark.py file://$PWD/dist/detecteur-accords.html
 ```
 
-Résultats au 12/12/2026 : 98,8 % du temps avec le bon accord, aucun accord parasite,
+Résultats au 12/12/2026 : 99,1 % du temps avec le bon accord sur 8 morceaux, aucun accord parasite,
 tonalité et tempo justes sur les 4 morceaux (contre 84,4 % avant l'amélioration).
