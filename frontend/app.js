@@ -114,6 +114,7 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("audio").classList.toggle("hidden", isVideo);
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
+    if (typeof clearStems === "function") { clearStems(); sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
     undoStack = [];
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     const saved = loadEdits();
@@ -452,3 +453,114 @@ $("resetEdits").addEventListener("click", () => {
   render();
   updateEditButtons();
 });
+
+// ---------- Pistes séparées (logiciel Windows uniquement) ----------
+// La séparation a besoin du serveur local du logiciel : dans le navigateur seul, la section reste cachée.
+let stemEls = [];       // { key, label, el, mute, solo, vol }
+let useStems = false;
+let sepJob = null;
+
+(async () => {
+  try {
+    const r = await fetch("/api/health");
+    if (r.ok && (await r.json()).separation) $("stemsBox").classList.remove("hidden");
+  } catch (e) { /* pas de serveur : version navigateur */ }
+})();
+
+$("separateBtn").addEventListener("click", async () => {
+  if (!selectedFile) return;
+  $("separateBtn").disabled = true;
+  $("sepProgress").classList.remove("hidden");
+  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
+  clearStems();
+  try {
+    const form = new FormData();
+    form.append("file", selectedFile);
+    const r = await fetch("/api/separate", { method: "POST", body: form });
+    const job = await r.json();
+    if (!r.ok) throw new Error(job.detail || "erreur");
+    sepJob = job.id;
+    pollSeparation(job.id);
+  } catch (err) {
+    $("sepStatus").textContent = `Oups : ${err.message}`;
+    $("separateBtn").disabled = false;
+  }
+});
+
+async function pollSeparation(id) {
+  if (id !== sepJob) return;
+  try {
+    const job = await (await fetch(`/api/separate/${id}`)).json();
+    $("sepBar").style.width = `${Math.round(job.progress * 100)}%`;
+    $("sepStatus").textContent = job.status === "erreur" ? `Oups : ${job.message} ${job.error}` : `${job.message} ${Math.round(job.progress * 100)} %`;
+    if (job.status === "terminé") { buildMixer(job.stems); $("separateBtn").disabled = false; return; }
+    if (job.status === "erreur") { $("separateBtn").disabled = false; return; }
+  } catch (e) { /* on réessaie */ }
+  setTimeout(() => pollSeparation(id), 1500);
+}
+
+function clearStems() {
+  stemEls.forEach((s) => { s.el.pause(); s.el.src = ""; });
+  stemEls = [];
+  useStems = false;
+  $("mixer").innerHTML = "";
+  audio.muted = false;
+}
+
+const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
+
+function buildMixer(stems) {
+  clearStems();
+  $("sepStatus").textContent = "Pistes prêtes. Coupe ou isole un instrument pendant la lecture.";
+  $("mixer").innerHTML = `<div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
+    stems.map((st) => `<div class="track-row" data-key="${st.key}">
+      <span class="name" style="color:${STEM_COLORS[st.key] || "#fff"}">${st.label}</span>
+      <button class="solo" title="Écouter seulement cette piste">Solo</button>
+      <button class="mute" title="Couper cette piste">Muet</button>
+      <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume ${st.label}">
+      <a href="${st.url}" download>Télécharger</a>
+    </div>`).join("");
+  stemEls = stems.map((st) => {
+    const el = new Audio(st.url);
+    el.preload = "auto";
+    el.preservesPitch = true;
+    return { key: st.key, label: st.label, el, mute: false, solo: false, vol: 1 };
+  });
+  $("useStems").addEventListener("change", (e) => { useStems = e.target.checked; applyMix(); syncStems(true); });
+  $("mixer").querySelectorAll(".track-row").forEach((row) => {
+    const st = stemEls.find((s) => s.key === row.dataset.key);
+    row.querySelector(".solo").addEventListener("click", (e) => { st.solo = !st.solo; e.target.classList.toggle("on", st.solo); applyMix(); });
+    row.querySelector(".mute").addEventListener("click", (e) => { st.mute = !st.mute; e.target.classList.toggle("on", st.mute); applyMix(); });
+    row.querySelector("input").addEventListener("input", (e) => { st.vol = +e.target.value; applyMix(); });
+  });
+  useStems = true;
+  applyMix();
+  syncStems(true);
+}
+
+function applyMix() {
+  const anySolo = stemEls.some((s) => s.solo);
+  audio.muted = useStems && stemEls.length > 0;
+  stemEls.forEach((s) => {
+    const audible = useStems && !s.mute && (!anySolo || s.solo);
+    s.el.volume = audible ? s.vol : 0;
+  });
+}
+
+// Les pistes suivent la lecture principale (lecture, pause, position, vitesse).
+function syncStems(force = false) {
+  if (!stemEls.length) return;
+  for (const s of stemEls) {
+    s.el.playbackRate = audio.playbackRate;
+    if (!useStems) { if (!s.el.paused) s.el.pause(); continue; }
+    if (force || Math.abs(s.el.currentTime - audio.currentTime) > 0.08) {
+      try { s.el.currentTime = audio.currentTime; } catch (e) { /* pas encore chargée */ }
+    }
+    if (audio.paused && !s.el.paused) s.el.pause();
+    if (!audio.paused && s.el.paused) s.el.play().catch(() => {});
+  }
+}
+["audio", "video"].forEach((id) => {
+  ["play", "pause", "seeked", "ratechange"].forEach((ev) => $(id).addEventListener(ev, () => syncStems(ev !== "ratechange")));
+});
+setInterval(() => syncStems(false), 500);

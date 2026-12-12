@@ -1,0 +1,9 @@
+audio-separator[cpu]==0.49.1
+audioread
+imageio-ffmpeg
+fastapi
+uvicorn
+python-multipart
+httpx
+pywebview
+pyinstaller

@@ -26,6 +26,15 @@ Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette
 L'analyse se fait entièrement dans le navigateur : le morceau ne quitte jamais ton ordinateur, et ça marche même sans internet.
 Pour reconstruire ce fichier après une modification : `python scripts/build_standalone.py`.
 
+## Logiciel Windows (avec séparation des pistes)
+
+Le logiciel Windows contient tout ce qui précède, plus la **séparation des pistes** : basse, batterie, clavier, guitare, voix lead, chœurs et autres, chacune avec Solo, Muet, volume et téléchargement, synchronisées avec la lecture.
+
+- Installation : télécharge `DetecteurAccords-Setup.exe` (onglet *Actions* > *Installateur Windows*, ou *Releases*), double-clique, puis lance « Détecteur d'accords » depuis le bureau.
+- La première séparation télécharge les modèles (~200 Mo, une seule fois). Ensuite, compter 2 à 5 minutes par chanson selon l'ordinateur.
+- Modèles utilisés : Demucs 6 pistes (`htdemucs_6s`) puis UVR MDX-Net Karaoke 2 pour séparer voix lead et chœurs, via [audio-separator](https://github.com/nomadkaraoke/python-audio-separator).
+- Code : `desktop/main.py` (fenêtre + serveur local), `backend/separation.py`, `.github/workflows/windows-installer.yml` (fabrication automatique de l'installateur).
+
 ## Version serveur (Python, pour les futures fonctions lourdes)
 
 Le dossier `backend/` contient le même moteur en Python, exposé en API (`POST /api/analyze`).

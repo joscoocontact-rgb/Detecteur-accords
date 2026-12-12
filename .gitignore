@@ -4,3 +4,6 @@ __pycache__/
 venv/
 .pytest_cache/
 bench_data/
+dist-installer/
+build/
+*.spec
