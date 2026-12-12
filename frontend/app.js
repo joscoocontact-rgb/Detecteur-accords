@@ -5,7 +5,7 @@ const fileInput = $("file");
 const dropzone = $("dropzone");
 const audio = $("audio");
 
-let analysis = null;
+var analysis = null;
 let bars = [];
 let loop = { a: null, b: null };
 let selectedFile = null;
@@ -53,13 +53,12 @@ $("analyzeBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("analyzeBtn").disabled = true;
   $("status").textContent = "Analyse en cours… (quelques secondes à une minute selon la longueur)";
-  const form = new FormData();
-  form.append("file", selectedFile);
-  form.append("vocab", $("vocab").value);
   try {
-    const resp = await fetch("/api/analyze", { method: "POST", body: form });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.detail || "Erreur inconnue");
+    // L'analyse se fait dans le navigateur : rien à installer, le fichier ne quitte pas l'ordinateur.
+    const buf = await selectedFile.arrayBuffer();
+    const data = await window.analyzeAudio(buf, $("vocab").value, (p) => {
+      $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
+    });
     analysis = data;
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
@@ -68,7 +67,7 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("player").classList.remove("hidden");
     $("status").textContent = `Analyse terminée : ${data.chords.length} changements d'accord trouvés.`;
   } catch (err) {
-    $("status").textContent = `Oups : ${err.message}`;
+    $("status").textContent = `Oups : ${err.message || "ce fichier audio n'a pas pu être lu."}`;
   } finally {
     $("analyzeBtn").disabled = false;
   }

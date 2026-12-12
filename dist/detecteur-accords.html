@@ -1,0 +1,670 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Détecteur d'accords</title>
+  <meta name="claude:search" content="Application qui détecte les accords d'un morceau audio et les affiche en direct pendant la lecture. On charge un MP3 ou WAV, puis on voit l'accord en cours en grand, le suivant, et une grille de mesures cliquable, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
+  <style>
+:root {
+  --bg: #14161c;
+  --card: #1e2129;
+  --text: #eef0f4;
+  --muted: #9aa1b1;
+  --accent: #f5b942;
+  --accent2: #5ec2b7;
+  --loop: rgba(94, 194, 183, 0.18);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+header { padding: 24px 24px 0; max-width: 1000px; margin: 0 auto; }
+h1 { margin: 0; font-size: 1.8rem; }
+h2 { font-size: 1.1rem; margin: 28px 0 4px; }
+.tagline, .hint { color: var(--muted); margin: 4px 0 0; }
+main { max-width: 1000px; margin: 0 auto; padding: 16px 24px 48px; }
+.card { background: var(--card); border-radius: 14px; padding: 20px; margin-top: 16px; }
+.hidden { display: none; }
+
+#dropzone {
+  display: block; border: 2px dashed #3a3f4c; border-radius: 12px;
+  padding: 28px; text-align: center; cursor: pointer; color: var(--muted);
+}
+#dropzone.over { border-color: var(--accent); color: var(--text); }
+#dropzone input { display: none; }
+.options, .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
+label { color: var(--muted); font-size: 0.9rem; }
+select, button {
+  background: #2a2e39; color: var(--text); border: 1px solid #3a3f4c;
+  border-radius: 8px; padding: 8px 12px; font-size: 0.95rem; margin-left: 4px;
+}
+button { cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+#analyzeBtn { background: var(--accent); color: #1a1a1a; border: none; font-weight: 600; }
+#status { color: var(--muted); min-height: 1.2em; }
+
+.info { display: flex; flex-wrap: wrap; gap: 24px; color: var(--muted); }
+.info strong { color: var(--text); }
+.now { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin: 20px 0; }
+.label { color: var(--muted); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.08em; }
+.chord-big { font-size: 5.5rem; font-weight: 800; color: var(--accent); line-height: 1.1; }
+.chord-next { font-size: 3rem; font-weight: 700; color: var(--accent2); line-height: 1.3; }
+.notes { color: var(--muted); font-size: 1rem; }
+audio { width: 100%; }
+
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
+.bar {
+  background: #262a34; border-radius: 8px; padding: 10px 8px; min-height: 56px;
+  cursor: pointer; position: relative; border: 2px solid transparent;
+}
+.bar .num { position: absolute; top: 3px; left: 6px; font-size: 0.65rem; color: var(--muted); }
+.bar .chords { font-size: 1.25rem; font-weight: 700; text-align: center; margin-top: 8px; }
+.bar.current { border-color: var(--accent); }
+.bar.in-loop { background: var(--loop); }
+.bar .progress { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--accent); border-radius: 0 0 0 8px; }
+
+@media (max-width: 640px) {
+  .now { grid-template-columns: 1fr; }
+  .chord-big { font-size: 4rem; }
+  .grid { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+  <header>
+    <h1>Détecteur d'accords</h1>
+    <p class="tagline">Charge un morceau, lance la lecture, et joue en suivant les accords.</p>
+  </header>
+
+  <main>
+    <section id="upload" class="card">
+      <label id="dropzone" for="file">
+        <input type="file" id="file" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*">
+        <span id="dropText">Glisse un fichier audio ici ou clique pour choisir (MP3, WAV, FLAC…)</span>
+      </label>
+      <div class="options">
+        <label>Accords
+          <select id="vocab">
+            <option value="simple">Simples (majeur / mineur) : idéal pour débuter</option>
+            <option value="full">Enrichis (7, maj7, m7)</option>
+          </select>
+        </label>
+        <label>Notation
+          <select id="notation">
+            <option value="latin">Do Ré Mi</option>
+            <option value="english">C D E</option>
+          </select>
+        </label>
+        <button id="analyzeBtn" disabled>Analyser</button>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <section id="player" class="card hidden">
+      <div class="info">
+        <span>Tonalité : <strong id="keyInfo">–</strong></span>
+        <span>Tempo : <strong id="tempoInfo">–</strong></span>
+        <span>Accords principaux : <strong id="mainChords">–</strong></span>
+      </div>
+
+      <div class="now">
+        <div class="current">
+          <div class="label">Maintenant</div>
+          <div id="currentChord" class="chord-big">–</div>
+          <div id="currentNotes" class="notes"></div>
+        </div>
+        <div class="next">
+          <div class="label">Ensuite</div>
+          <div id="nextChord" class="chord-next">–</div>
+          <div id="nextIn" class="notes"></div>
+        </div>
+      </div>
+
+      <audio id="audio" controls></audio>
+
+      <div class="controls">
+        <label>Vitesse
+          <select id="speed">
+            <option value="0.5">50 %</option>
+            <option value="0.75">75 %</option>
+            <option value="0.9">90 %</option>
+            <option value="1" selected>100 %</option>
+          </select>
+        </label>
+        <button id="loopA">Début de boucle</button>
+        <button id="loopB">Fin de boucle</button>
+        <button id="loopClear">Sans boucle</button>
+        <span id="loopInfo"></span>
+      </div>
+
+      <h2>Grille (4 temps par mesure)</h2>
+      <p class="hint">Clique sur une mesure pour y aller. Maj + clic pour boucler sur des mesures.</p>
+      <div id="grid" class="grid"></div>
+    </section>
+  </main>
+
+  <script>
+// Analyse des accords directement dans le navigateur (aucune installation).
+// Même principe que backend/analysis.py : temps -> chroma par temps ->
+// gabarits d'accords -> lissage Viterbi -> tonalité et premiers temps de mesure.
+// Expose window.analyzeAudio(arrayBuffer, vocab, onProgress) -> Promise<résultat>.
+(function () {
+  const SR = 22050, N = 4096, HOP = 512;
+  const SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const QUALITIES = {
+    "": [{ 0: 1, 4: 1, 7: 1 }, 0],
+    m: [{ 0: 1, 3: 1, 7: 1 }, 0],
+    "7": [{ 0: 1, 4: 1, 7: 1, 10: 0.8 }, 0.03],
+    maj7: [{ 0: 1, 4: 1, 7: 1, 11: 0.8 }, 0.03],
+    m7: [{ 0: 1, 3: 1, 7: 1, 10: 0.8 }, 0.03],
+  };
+  const VOCABS = { simple: ["", "m"], full: ["", "m", "7", "maj7", "m7"] };
+  const KK_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const KK_MIN = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const FLAT_MAJ = new Set([5, 10, 3, 8, 1, 6]), FLAT_MIN = new Set([2, 7, 0, 5, 10, 3]);
+
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  async function decode(arrayBuffer) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    const buf = await ctx.decodeAudioData(arrayBuffer);
+    ctx.close && ctx.close();
+    const len = Math.ceil(buf.duration * SR);
+    const off = new OfflineAudioContext(1, len, SR);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    const out = await off.startRendering();
+    return out.getChannelData(0);
+  }
+
+  // FFT radix-2 en place (re, im).
+  function makeFFT(n) {
+    const levels = Math.log2(n), rev = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      let x = i, r = 0;
+      for (let j = 0; j < levels; j++) { r = (r << 1) | (x & 1); x >>= 1; }
+      rev[i] = r;
+    }
+    const cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos((2 * Math.PI * i) / n); sin[i] = Math.sin((2 * Math.PI * i) / n); }
+    return function (re, im) {
+      for (let i = 0; i < n; i++) {
+        const j = rev[i];
+        if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+      }
+      for (let size = 2; size <= n; size *= 2) {
+        const half = size / 2, step = n / size;
+        for (let i = 0; i < n; i += size) {
+          for (let j = i, k = 0; j < i + half; j++, k += step) {
+            const l = j + half;
+            const tre = re[l] * cos[k] + im[l] * sin[k];
+            const tim = -re[l] * sin[k] + im[l] * cos[k];
+            re[l] = re[j] - tre; im[l] = im[j] - tim;
+            re[j] += tre; im[j] += tim;
+          }
+        }
+      }
+    };
+  }
+
+  async function features(y, onProgress) {
+    const nFrames = Math.max(1, Math.floor((y.length - N) / HOP) + 1);
+    const fft = makeFFT(N);
+    const win = new Float64Array(N);
+    for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+    // Correspondance case FFT -> classe de note (80 Hz - 2,5 kHz).
+    const binPc = new Int8Array(N / 2).fill(-1);
+    for (let k = 1; k < N / 2; k++) {
+      const f = (k * SR) / N;
+      if (f >= 80 && f <= 2500) binPc[k] = ((Math.round(69 + 12 * Math.log2(f / 440)) % 12) + 12) % 12;
+    }
+    const chroma = Array.from({ length: nFrames }, () => new Float64Array(12));
+    const onset = new Float64Array(nFrames), rms = new Float64Array(nFrames);
+    let prevLog = new Float64Array(N / 2);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let t = 0; t < nFrames; t++) {
+      const off = t * HOP;
+      let e = 0;
+      for (let i = 0; i < N; i++) { const v = y[off + i] || 0; re[i] = v * win[i]; im[i] = 0; e += v * v; }
+      rms[t] = Math.sqrt(e / N);
+      fft(re, im);
+      const c = chroma[t];
+      let flux = 0;
+      const curLog = new Float64Array(N / 2);
+      for (let k = 1; k < N / 2; k++) {
+        const mag = Math.hypot(re[k], im[k]);
+        if (binPc[k] >= 0) c[binPc[k]] += mag;
+        curLog[k] = Math.log1p(10 * mag);
+        const d = curLog[k] - prevLog[k];
+        if (d > 0 && k < 1200) flux += d;
+      }
+      onset[t] = t ? flux : 0;
+      prevLog = curLog;
+      if (t % 400 === 0) { onProgress && onProgress(0.1 + (0.6 * t) / nFrames); await tick(); }
+    }
+    // Onset : on retire la moyenne locale.
+    const w = 16, env = new Float64Array(nFrames);
+    for (let t = 0; t < nFrames; t++) {
+      let s = 0, n = 0;
+      for (let j = Math.max(0, t - w); j <= Math.min(nFrames - 1, t + w); j++) { s += onset[j]; n++; }
+      env[t] = Math.max(0, onset[t] - s / n);
+    }
+    let sd = 0;
+    for (const v of env) sd += v * v;
+    sd = Math.sqrt(sd / nFrames) || 1;
+    for (let t = 0; t < nFrames; t++) env[t] /= sd;
+    return { chroma, onset: env, rms, nFrames };
+  }
+
+  function estimateTempo(env) {
+    const fps = SR / HOP;
+    let best = 0, bestLag = Math.round((60 * fps) / 120);
+    for (let bpm = 60; bpm <= 200; bpm += 0.5) {
+      const lag = (60 * fps) / bpm, l0 = Math.floor(lag), fr = lag - l0;
+      let ac = 0;
+      for (let t = l0 + 1; t < env.length; t++) ac += env[t] * ((1 - fr) * env[t - l0] + fr * env[t - l0 - 1]);
+      ac /= env.length - l0;
+      const prior = Math.exp(-0.5 * Math.log2(bpm / 120) ** 2 / 0.6 ** 2);
+      if (ac * prior > best) { best = ac * prior; bestLag = lag; }
+    }
+    return bestLag; // en trames
+  }
+
+  // Suivi des temps par programmation dynamique (Ellis 2007).
+  function trackBeats(env, period) {
+    const n = env.length, score = new Float64Array(n), back = new Int32Array(n).fill(-1);
+    const tight = 100;
+    for (let t = 0; t < n; t++) {
+      let bestV = -Infinity, bestJ = -1;
+      for (let j = Math.max(0, Math.floor(t - 2 * period)); j <= t - Math.round(period / 2); j++) {
+        const v = score[j] - tight * Math.log((t - j) / period) ** 2;
+        if (v > bestV) { bestV = v; bestJ = j; }
+      }
+      score[t] = env[t] + (bestJ >= 0 ? Math.max(0, bestV) : 0);
+      back[t] = bestV > 0 ? bestJ : -1;
+    }
+    let end = n - 1, bestS = -Infinity;
+    for (let t = Math.max(0, Math.floor(n - period)); t < n; t++) if (score[t] > bestS) { bestS = score[t]; end = t; }
+    const beats = [];
+    for (let t = end; t >= 0; t = back[t]) { beats.push(t); if (back[t] < 0) break; }
+    return beats.reverse();
+  }
+
+  function median(arr) {
+    const s = Array.from(arr).sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
+  function buildTemplates(vocab) {
+    const out = [];
+    for (const q of VOCABS[vocab] || VOCABS.simple) {
+      const [iv, pen] = QUALITIES[q];
+      for (let root = 0; root < 12; root++) {
+        const v = new Float64Array(12);
+        for (const [i, w] of Object.entries(iv)) v[(root + +i) % 12] = w;
+        const nrm = Math.hypot(...v);
+        out.push({ root, q, v: v.map((x) => x / nrm), pen });
+      }
+    }
+    return out;
+  }
+
+  function viterbi(logp, selfProb) {
+    const S = logp.length, T = logp[0].length;
+    const ls = Math.log(selfProb), lo = Math.log((1 - selfProb) / (S - 1));
+    let prev = logp.map((r) => r[0] - Math.log(S));
+    const bp = [];
+    for (let t = 1; t < T; t++) {
+      let mi = 0;
+      for (let s = 1; s < S; s++) if (prev[s] > prev[mi]) mi = s;
+      const cur = new Float64Array(S), b = new Int32Array(S);
+      for (let s = 0; s < S; s++) {
+        const stay = prev[s] + ls, move = prev[mi] + lo;
+        if (stay >= move) { cur[s] = stay + logp[s][t]; b[s] = s; } else { cur[s] = move + logp[s][t]; b[s] = mi; }
+      }
+      bp.push(b); prev = cur;
+    }
+    let s = 0;
+    for (let i = 1; i < S; i++) if (prev[i] > prev[s]) s = i;
+    const path = [s];
+    for (let t = T - 2; t >= 0; t--) { s = bp[t][s]; path.push(s); }
+    return path.reverse();
+  }
+
+  function corr(a, b) {
+    const ma = a.reduce((x, y) => x + y) / a.length, mb = b.reduce((x, y) => x + y) / b.length;
+    let n = 0, da = 0, db = 0;
+    for (let i = 0; i < a.length; i++) { n += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+    return n / Math.sqrt(da * db || 1);
+  }
+
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress) {
+    onProgress && onProgress(0.02);
+    const y = await decode(arrayBuffer);
+    const duration = y.length / SR;
+    if (duration < 1) throw new Error("Le morceau est trop court (moins d'une seconde).");
+    onProgress && onProgress(0.1);
+    const { chroma, onset, rms, nFrames } = await features(y, onProgress);
+    onProgress && onProgress(0.75);
+    await tick();
+
+    const period = estimateTempo(onset);
+    let beatFrames = trackBeats(onset, period);
+    let tempo = (60 * SR) / HOP / period;
+    if (beatFrames.length < 2) {
+      beatFrames = [];
+      for (let t = 0; t < nFrames; t += Math.round((0.5 * SR) / HOP)) beatFrames.push(t);
+      tempo = 0;
+    }
+    onProgress && onProgress(0.85);
+    await tick();
+
+    // Segments : [0, b0), [b0, b1), ..., [bn, fin)
+    const bounds = [0, ...beatFrames, nFrames];
+    const segChroma = [], segEnergy = [], segTimes = [];
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const a = bounds[i], b = Math.max(bounds[i + 1], a + 1);
+      if (a >= nFrames) break;
+      const c = new Float64Array(12);
+      for (let p = 0; p < 12; p++) {
+        const vals = [];
+        for (let t = a; t < Math.min(b, nFrames); t++) vals.push(chroma[t][p]);
+        c[p] = median(vals);
+      }
+      let e = 0;
+      for (let t = a; t < Math.min(b, nFrames); t++) e += rms[t];
+      segChroma.push(c);
+      segEnergy.push(e / (Math.min(b, nFrames) - a));
+      segTimes.push([(a * HOP) / SR, i + 1 < bounds.length - 1 ? (bounds[i + 1] * HOP) / SR : duration]);
+    }
+
+    // Tonalité
+    const mean = new Array(12).fill(0);
+    for (const c of chroma) for (let p = 0; p < 12; p++) mean[p] += c[p];
+    let key = { r: 0, mode: "major", s: -Infinity };
+    for (let r = 0; r < 12; r++) {
+      for (const [mode, prof] of [["major", KK_MAJ], ["minor", KK_MIN]]) {
+        const rolled = prof.map((_, i) => prof[(i - r + 12) % 12]);
+        const s = corr(mean, rolled);
+        if (s > key.s) key = { r, mode, s };
+      }
+    }
+    const names = (key.mode === "major" ? FLAT_MAJ : FLAT_MIN).has(key.r) ? FLAT : SHARP;
+
+    // Accords
+    const tpl = buildTemplates(vocab);
+    const maxE = Math.max(...segEnergy) || 1;
+    const T = segChroma.length, beta = 25;
+    const scores = tpl.map((tp) => segChroma.map((c) => {
+      const nrm = Math.hypot(...c) || 1e-9;
+      let d = 0;
+      for (let p = 0; p < 12; p++) d += tp.v[p] * c[p];
+      return d / nrm - tp.pen;
+    }));
+    scores.push(segEnergy.map((e) => Math.min(1, Math.max(0, 1 - e / maxE / 0.08))));
+    const logp = scores.map((r) => new Float64Array(T));
+    for (let t = 0; t < T; t++) {
+      let mx = -Infinity;
+      for (const r of scores) mx = Math.max(mx, r[t]);
+      let z = 0;
+      for (const r of scores) z += Math.exp(beta * (r[t] - mx));
+      scores.forEach((r, s) => { logp[s][t] = beta * (r[t] - mx) - Math.log(z); });
+    }
+    const states = viterbi(logp, 0.85);
+
+    const label = (s) => (s >= tpl.length ? "N" : names[tpl[s].root] + tpl[s].q);
+    const notes = (s) => s >= tpl.length ? [] :
+      Object.keys(QUALITIES[tpl[s].q][0]).map(Number).sort((a, b) => a - b).map((i) => names[(tpl[s].root + i) % 12]);
+    const r3 = (x) => Math.round(x * 1000) / 1000;
+    const chords = [];
+    states.forEach((s, i) => {
+      const [start, end] = segTimes[i];
+      if (end <= start) return;
+      const l = label(s), last = chords[chords.length - 1];
+      if (last && last.label === l) last.end = r3(end);
+      else chords.push({ start: r3(start), end: r3(end), label: l, notes: notes(s) });
+    });
+
+    const beats = beatFrames.map((f) => r3((f * HOP) / SR));
+    const counts = [0, 0, 0, 0];
+    for (let i = 1; i < states.length; i++) if (states[i] !== states[i - 1] && i - 1 < beats.length) counts[(i - 1) % 4]++;
+    const phase = counts.indexOf(Math.max(...counts));
+    const downbeats = beats.filter((_, i) => i % 4 === phase);
+
+    const totals = {};
+    for (const c of chords) if (c.label !== "N") totals[c.label] = (totals[c.label] || 0) + c.end - c.start;
+    const mainChords = Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    onProgress && onProgress(1);
+
+    return {
+      duration: r3(duration),
+      tempo: Math.round(tempo * 10) / 10,
+      key: { root: names[key.r], mode: key.mode },
+      beats, downbeats, chords, main_chords: mainChords,
+      vocab: VOCABS[vocab] ? vocab : "simple",
+    };
+  }
+
+  window.analyzeAudio = analyzeAudio;
+})();
+</script>
+  <script>
+// Interface : envoi du fichier, lecture et affichage synchronisé des accords.
+
+const $ = (id) => document.getElementById(id);
+const fileInput = $("file");
+const dropzone = $("dropzone");
+const audio = $("audio");
+
+var analysis = null;
+let bars = [];
+let loop = { a: null, b: null };
+let selectedFile = null;
+let lastBarIndex = -1;
+
+const LATIN = { C: "Do", D: "Ré", E: "Mi", F: "Fa", G: "Sol", A: "La", B: "Si" };
+
+function formatNote(note) {
+  const letter = note[0];
+  const acc = note.slice(1).replace("#", "♯").replace("b", "♭");
+  return ($("notation").value === "latin" ? LATIN[letter] : letter) + acc;
+}
+
+function formatChord(label) {
+  if (!label || label === "N") return "–";
+  const m = label.match(/^([A-G][#b]?)(.*)$/);
+  return m ? formatNote(m[1]) + m[2] : label;
+}
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+// ---------- Choix du fichier ----------
+function selectFile(file) {
+  if (!file) return;
+  selectedFile = file;
+  $("dropText").textContent = `Fichier : ${file.name}`;
+  $("analyzeBtn").disabled = false;
+}
+
+fileInput.addEventListener("change", () => selectFile(fileInput.files[0]));
+["dragenter", "dragover"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("over"); })
+);
+["dragleave", "drop"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("over"); })
+);
+dropzone.addEventListener("drop", (e) => selectFile(e.dataTransfer.files[0]));
+
+// ---------- Analyse ----------
+$("analyzeBtn").addEventListener("click", async () => {
+  if (!selectedFile) return;
+  $("analyzeBtn").disabled = true;
+  $("status").textContent = "Analyse en cours… (quelques secondes à une minute selon la longueur)";
+  try {
+    // L'analyse se fait dans le navigateur : rien à installer, le fichier ne quitte pas l'ordinateur.
+    const buf = await selectedFile.arrayBuffer();
+    const data = await window.analyzeAudio(buf, $("vocab").value, (p) => {
+      $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
+    });
+    analysis = data;
+    audio.src = URL.createObjectURL(selectedFile);
+    loop = { a: null, b: null };
+    buildBars();
+    render();
+    $("player").classList.remove("hidden");
+    $("status").textContent = `Analyse terminée : ${data.chords.length} changements d'accord trouvés.`;
+  } catch (err) {
+    $("status").textContent = `Oups : ${err.message || "ce fichier audio n'a pas pu être lu."}`;
+  } finally {
+    $("analyzeBtn").disabled = false;
+  }
+});
+
+$("notation").addEventListener("change", () => { if (analysis) render(); });
+
+// ---------- Grille de mesures ----------
+function chordsBetween(start, end) {
+  const minOverlap = 0.15 * (end - start);
+  const labels = [];
+  for (const c of analysis.chords) {
+    const overlap = Math.min(end, c.end) - Math.max(start, c.start);
+    if (overlap > minOverlap && labels[labels.length - 1] !== c.label) labels.push(c.label);
+  }
+  return labels;
+}
+
+function buildBars() {
+  const downbeats = analysis.downbeats || analysis.beats.filter((_, i) => i % 4 === 0);
+  const times = [];
+  if (!downbeats.length || downbeats[0] > 0.5) times.push(0); // intro / levée avant le 1er temps
+  times.push(...downbeats);
+  bars = times.map((start, i) => {
+    const end = i + 1 < times.length ? times[i + 1] : analysis.duration;
+    return { start, end, labels: chordsBetween(start, end) };
+  }).filter((b) => b.end - b.start > 0.05);
+}
+
+function renderGrid() {
+  const grid = $("grid");
+  grid.innerHTML = "";
+  bars.forEach((bar, i) => {
+    const el = document.createElement("div");
+    el.className = "bar";
+    el.dataset.index = i;
+    el.innerHTML = `<span class="num">${i + 1}</span>
+      <div class="chords">${bar.labels.map(formatChord).join(" · ") || "–"}</div>
+      <div class="progress"></div>`;
+    el.addEventListener("click", (e) => onBarClick(i, e.shiftKey));
+    grid.appendChild(el);
+  });
+  lastBarIndex = -1;
+  updateLoopDisplay();
+}
+
+function onBarClick(i, shift) {
+  const bar = bars[i];
+  if (shift) {
+    if (loop.a === null || loop.b !== null) { loop = { a: bar.start, b: null }; }
+    else {
+      const first = Math.min(loop.a, bar.start);
+      const lastBar = bars.find((b) => b.start === Math.max(loop.a, bar.start));
+      loop = { a: first, b: lastBar.end };
+      audio.currentTime = first;
+    }
+    updateLoopDisplay();
+  } else {
+    audio.currentTime = bar.start;
+  }
+}
+
+// ---------- Boucle ----------
+$("loopA").addEventListener("click", () => { loop.a = audio.currentTime; if (loop.b !== null && loop.b <= loop.a) loop.b = null; updateLoopDisplay(); });
+$("loopB").addEventListener("click", () => { if (loop.a !== null && audio.currentTime > loop.a) loop.b = audio.currentTime; updateLoopDisplay(); });
+$("loopClear").addEventListener("click", () => { loop = { a: null, b: null }; updateLoopDisplay(); });
+
+function updateLoopDisplay() {
+  const info = loop.a === null ? "" :
+    loop.b === null ? `Boucle à partir de ${formatTime(loop.a)}…` :
+    `Boucle : ${formatTime(loop.a)} → ${formatTime(loop.b)}`;
+  $("loopInfo").textContent = info;
+  document.querySelectorAll(".bar").forEach((el) => {
+    const bar = bars[el.dataset.index];
+    const inLoop = loop.a !== null && loop.b !== null && bar.start >= loop.a - 0.01 && bar.end <= loop.b + 0.01;
+    el.classList.toggle("in-loop", inLoop);
+  });
+}
+
+// ---------- Vitesse ----------
+$("speed").addEventListener("change", () => {
+  audio.playbackRate = parseFloat($("speed").value);
+  audio.preservesPitch = true; // ralentir sans changer la hauteur des notes
+});
+audio.addEventListener("loadedmetadata", () => { audio.playbackRate = parseFloat($("speed").value); });
+
+// ---------- Affichage synchronisé ----------
+function render() {
+  const key = analysis.key;
+  $("keyInfo").textContent = `${formatNote(key.root)} ${key.mode === "major" ? "majeur" : "mineur"}`;
+  $("tempoInfo").textContent = analysis.tempo ? `${Math.round(analysis.tempo)} BPM` : "non détecté";
+  $("mainChords").textContent = analysis.main_chords.slice(0, 6).map(formatChord).join(", ") || "–";
+  renderGrid();
+  tick(true);
+}
+
+function tick(force = false) {
+  if (!analysis) return;
+  const t = audio.currentTime;
+
+  if (loop.a !== null && loop.b !== null && t >= loop.b) audio.currentTime = loop.a;
+
+  const idx = analysis.chords.findIndex((c) => t >= c.start && t < c.end);
+  const cur = analysis.chords[idx];
+  let next = null;
+  for (let j = idx + 1; j < analysis.chords.length; j++) {
+    if (analysis.chords[j].label !== "N") { next = analysis.chords[j]; break; }
+  }
+
+  $("currentChord").textContent = cur ? formatChord(cur.label) : "–";
+  $("currentNotes").textContent = cur && cur.notes.length ? "Notes : " + cur.notes.map(formatNote).join(" – ") : "";
+  $("nextChord").textContent = next ? formatChord(next.label) : "–";
+  if (next) {
+    const beatsLeft = analysis.beats.filter((b) => b > t && b < next.start - 0.05).length + 1;
+    $("nextIn").textContent = `dans ${beatsLeft} temps`;
+  } else {
+    $("nextIn").textContent = "";
+  }
+
+  const barIdx = bars.findIndex((b) => t >= b.start && t < b.end);
+  const barEls = document.querySelectorAll(".bar");
+  if (barIdx !== lastBarIndex || force) {
+    barEls.forEach((el) => { el.classList.remove("current"); el.querySelector(".progress").style.width = "0"; });
+    if (barIdx >= 0) {
+      barEls[barIdx].classList.add("current");
+      if (!audio.paused) barEls[barIdx].scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    lastBarIndex = barIdx;
+  }
+  if (barIdx >= 0) {
+    const b = bars[barIdx];
+    barEls[barIdx].querySelector(".progress").style.width = `${(100 * (t - b.start)) / (b.end - b.start)}%`;
+  }
+}
+
+function loopFrame() { tick(); requestAnimationFrame(loopFrame); }
+requestAnimationFrame(loopFrame);
+</script>
+</body>
+</html>

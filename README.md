@@ -15,7 +15,19 @@ Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette
 - **Boucle A-B** pour travailler un passage.
 - **Notation** Do Ré Mi ou C D E, et choix **accords simples** (majeur / mineur) ou **enrichis** (7, maj7, m7).
 
-## Lancer l'appli sur ton ordinateur
+## L'utiliser sans rien installer (le plus simple)
+
+1. Télécharge le fichier `dist/detecteur-accords.html`.
+2. Double-clique dessus : il s'ouvre dans ton navigateur (Chrome, Edge, Firefox).
+3. Glisse un morceau, clique sur **Analyser**, puis lance la lecture.
+
+L'analyse se fait entièrement dans le navigateur : le morceau ne quitte jamais ton ordinateur, et ça marche même sans internet.
+Pour reconstruire ce fichier après une modification : `python scripts/build_standalone.py`.
+
+## Version serveur (Python, pour les futures fonctions lourdes)
+
+Le dossier `backend/` contient le même moteur en Python, exposé en API (`POST /api/analyze`).
+Il servira pour les traitements trop lourds pour le navigateur (séparation des pistes avec Demucs, modèles d'IA).
 
 Il faut **Python 3.10 ou plus récent** et **ffmpeg** (pour lire les MP3).
 
@@ -32,6 +44,7 @@ uvicorn backend.app:app --port 8000
 ```
 
 Puis ouvre <http://localhost:8000> dans ton navigateur.
+L'API répond sur <http://localhost:8000/api/analyze>.
 
 ## Comment ça marche (en bref)
 
@@ -40,7 +53,7 @@ Puis ouvre <http://localhost:8000> dans ton navigateur.
 3. On compare ces notes à des « gabarits » d'accords (Do majeur = Do, Mi, Sol…) et on lisse le résultat pour éviter que l'accord change à chaque temps.
 4. La tonalité est estimée à partir des notes les plus présentes, et les premiers temps de mesure sont placés là où les accords changent le plus souvent.
 
-Le code d'analyse est dans `backend/analysis.py`, l'interface dans `frontend/`.
+Le code d'analyse est dans `frontend/analyzer.js` (navigateur) et `backend/analysis.py` (Python), l'interface dans `frontend/`.
 
 ## Limites connues
 
