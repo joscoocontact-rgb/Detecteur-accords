@@ -393,7 +393,63 @@ function clearEdits() {
 function updateEditButtons() {
   $("undoEdit").disabled = !undoStack.length;
   $("resetEdits").classList.toggle("hidden", !analysis.chords.some((c) => c.edited));
-  updateTraining();
+  // Page d'entraînement : les fiches partent directement à Claude (base de données de la page).
+const TRAINING_PAGE = !!window.PAGE_ENTRAINEMENT;
+if (IN_ARTIFACT) $("trainDownload").classList.add("hidden"); // la page en ligne bloque les téléchargements
+let trainDb = null;
+if (TRAINING_PAGE) {
+  $("trainMode").checked = true;
+  $("trainMode").closest("label").classList.add("hidden");
+  $("trainSend").classList.remove("hidden");
+  $("trainSendBox").classList.remove("hidden");
+  $("trainCopy").textContent = "Copier la fiche";
+  const li = $("trainBox").querySelectorAll("li")[2];
+  if (li) li.textContent = "Clique « Envoyer à Claude » : la fiche m'arrive directement. Si je n'ai pas encore le fichier du morceau, envoie-le-moi aussi dans la discussion.";
+  (async () => {
+    try { trainDb = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { trainDb = null; }
+    if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible ici : utilise « Copier la fiche » puis colle-la dans la discussion."; return; }
+    listSent();
+  })();
+}
+async function listSent() {
+  if (!trainDb) return;
+  try {
+    const snap = await trainDb.collection("fiches").orderBy("envoyeLe", "desc").limit(50).get();
+    const box = $("trainSent");
+    box.textContent = "";
+    if (!snap.docs.length) return;
+    const title = document.createElement("p");
+    title.textContent = `Fiches déjà envoyées (${snap.docs.length}) :`;
+    const ul = document.createElement("ul");
+    snap.docs.forEach((d) => {
+      const f = d.data();
+      const li = document.createElement("li");
+      const n = (f.juste || []).filter((c) => c.corrige).length;
+      li.textContent = `${f.morceau} : ${n} correction${n > 1 ? "s" : ""}${f.verifie ? ", vérifié en entier" : ""} (${new Date(f.envoyeLe).toLocaleString("fr-FR")})`;
+      ul.appendChild(li);
+    });
+    box.append(title, ul);
+  } catch (e) { /* liste indisponible */ }
+}
+$("trainSend").addEventListener("click", async () => {
+  if (!analysis) { $("trainStatus").textContent = "Analyse d'abord un morceau."; return; }
+  if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible : utilise « Copier la fiche »."; return; }
+  $("trainSend").disabled = true;
+  try {
+    const fiche = JSON.parse(trainingSheet());
+    fiche.note = $("trainNote").value.trim();
+    fiche.envoyeLe = new Date().toISOString();
+    const id = (fiche.morceau || "morceau").replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60) + "-" + (selectedFile ? selectedFile.size : 0);
+    await trainDb.doc("fiches/" + id).set(fiche);
+    $("trainStatus").textContent = "Fiche envoyée à Claude. Si tu corriges encore ce morceau, renvoie-la : elle remplacera l'ancienne.";
+    listSent();
+  } catch (e) {
+    $("trainStatus").textContent = `L'envoi a échoué (${e.message || e}). Utilise « Copier la fiche » et colle-la dans la discussion.`;
+  } finally {
+    $("trainSend").disabled = false;
+  }
+});
+updateTraining();
 }
 
 // ---------- Mode entraînement ----------

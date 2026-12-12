@@ -1,0 +1,1843 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <script>window.PAGE_ENTRAINEMENT = true;</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entraînement du détecteur d'accords</title>
+  <meta name="claude:search" content="Page d'entraînement : on corrige les accords détectés d'un morceau puis on envoie la fiche corrigée pour améliorer la détection. Application qui détecte les accords d'un morceau audio ou d'une vidéo et les affiche en direct pendant la lecture. On charge un MP3, WAV ou une vidéo MP4, puis on voit les accords défiler en cases, et une bande d'accords qui défile sous une tête de lecture, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
+  <style>
+:root {
+  --bg: #14161c;
+  --card: #1e2129;
+  --text: #eef0f4;
+  --muted: #9aa1b1;
+  --accent: #f5b942;
+  --accent2: #5ec2b7;
+  --loop: rgba(94, 194, 183, 0.18);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+header { padding: 24px 24px 0; max-width: 1000px; margin: 0 auto; }
+h1 { margin: 0; font-size: 1.8rem; }
+h2 { font-size: 1.1rem; margin: 28px 0 4px; }
+.tagline, .hint { color: var(--muted); margin: 4px 0 0; }
+main { max-width: 1000px; margin: 0 auto; padding: 16px 24px 48px; }
+.card { background: var(--card); border-radius: 14px; padding: 20px; margin-top: 16px; }
+.hidden { display: none; }
+
+#dropzone {
+  display: block; border: 2px dashed #3a3f4c; border-radius: 12px;
+  padding: 28px; text-align: center; cursor: pointer; color: var(--muted);
+}
+#dropzone.over { border-color: var(--accent); color: var(--text); }
+#dropzone input { display: none; }
+.options, .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
+label { color: var(--muted); font-size: 0.9rem; }
+select, button {
+  background: #2a2e39; color: var(--text); border: 1px solid #3a3f4c;
+  border-radius: 8px; padding: 8px 12px; font-size: 0.95rem; margin-left: 4px;
+}
+button { cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+#analyzeBtn { background: var(--accent); color: #1a1a1a; border: none; font-weight: 600; }
+#status { color: var(--muted); min-height: 1.2em; }
+
+.badges { display: flex; flex-wrap: wrap; gap: 12px; }
+.badge { background: #2a2e39; border-radius: 12px; padding: 10px 16px; display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.badge strong { font-size: 1.9rem; font-weight: 800; color: var(--text); line-height: 1.1; }
+.badge.display select { margin: 4px 0 0; font-size: 1rem; }
+.relinfo { color: var(--accent2); margin: 10px 0 0; min-height: 0; }
+.relinfo:empty { display: none; }
+.info { color: var(--muted); margin: 10px 0 0; }
+.info strong { color: var(--text); }
+.label { color: var(--muted); text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.08em; }
+audio { width: 100%; }
+video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
+
+/* Bande d'accords qui défile */
+.strip {
+  position: relative; height: 132px; margin: 18px 0 6px; overflow: hidden;
+  background: #171a21; border-radius: 12px; cursor: pointer; user-select: none;
+}
+.track { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
+.cell {
+  position: absolute; top: 18px; bottom: 14px; border-radius: 8px;
+  background: #2a2f3b; border: 1px solid #3a4050;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 2rem; font-weight: 800; color: var(--text); overflow: hidden; white-space: nowrap;
+  transition: opacity 0.15s, box-shadow 0.15s;
+}
+.cell.nochord { background: #1f232b; color: #555c6b; }
+.cell.past { opacity: 0.4; }
+.cell.active { box-shadow: 0 0 0 3px #fff, 0 0 18px rgba(255, 255, 255, 0.45); z-index: 1; }
+.cell.repeat { border-left: 1px dashed rgba(255, 255, 255, 0.35) !important; }
+.tick { position: absolute; bottom: 4px; width: 2px; height: 6px; background: #4a5060; border-radius: 1px; }
+.tick.bar { height: 12px; background: #8a91a2; }
+.loopzone { pointer-events: none; position: absolute; top: 0; bottom: 0; background: var(--loop); border-left: 2px solid var(--accent2); border-right: 2px solid var(--accent2); }
+.playhead {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px;
+  background: #ff5a5a; box-shadow: 0 0 10px rgba(255, 90, 90, 0.7); pointer-events: none;
+}
+.playhead::before {
+  content: ""; position: absolute; top: 0; left: -6px;
+  border-left: 7.5px solid transparent; border-right: 7.5px solid transparent; border-top: 10px solid #ff5a5a;
+}
+.nowline { color: var(--muted); font-size: 1.05rem; min-height: 1.4em; margin: 4px 0 14px; text-align: center; }
+.nowline strong { font-size: 1.3rem; }
+.nowline em { font-style: normal; font-weight: 700; }
+.play { background: var(--accent2); color: #10201e; border: none; font-weight: 700; min-width: 120px; }
+video { margin-top: 12px; }
+
+.editrow { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 14px; }
+.editor { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 10; padding: 16px; }
+.editor.hidden { display: none; }
+.editor-box { background: var(--card); border-radius: 14px; padding: 20px; max-width: 560px; width: 100%; }
+.editor-box h3 { margin: 0 0 12px; }
+.btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+.btns button { margin: 0; min-width: 52px; min-height: 44px; }
+.btns button.sel { outline: 3px solid #fff; }
+.btns button.primary { background: var(--accent); color: #1a1a1a; border: none; font-weight: 700; }
+.preview { font-size: 1.3rem; font-weight: 700; }
+.cell.edited::after { content: "✎"; position: absolute; top: 2px; right: 6px; font-size: 0.8rem; opacity: 0.8; }
+
+.stems { margin-top: 18px; border-top: 1px solid #2c303b; padding-top: 4px; }
+.stems .primary, #separateBtn { background: var(--accent); color: #1a1a1a; border: none; font-weight: 700; margin: 8px 0; }
+.sepprogress { height: 10px; background: #2a2e39; border-radius: 5px; overflow: hidden; margin: 8px 0; }
+.sepprogress.hidden { display: none; }
+#sepBar { height: 100%; width: 0; background: var(--accent2); transition: width 0.5s; }
+.mixer { display: grid; gap: 6px; margin-top: 8px; }
+.track-row { display: grid; grid-template-columns: minmax(0, 9em) auto auto minmax(0, 1fr) auto; gap: 8px; align-items: center; background: #262a34; border-radius: 10px; padding: 6px 10px; }
+.track-row .name { font-weight: 700; }
+.track-row button { margin: 0; min-width: 44px; min-height: 40px; }
+.track-row button.on { background: var(--accent2); color: #10201e; border-color: var(--accent2); }
+.track-row button.mute.on { background: #ff5a5a; border-color: #ff5a5a; color: #fff; }
+.track-row input[type=range] { width: 100%; accent-color: var(--accent2); }
+.track-row a { color: var(--muted); font-size: 0.85rem; }
+.mixmode { display: flex; gap: 8px; align-items: center; margin: 6px 0; color: var(--muted); }
+
+@media (max-width: 640px) {
+  .strip { height: 110px; }
+  .cell { font-size: 1.6rem; }
+}
+
+.trainswitch { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--accent); font-weight: 600; }
+.trainbox { margin: 10px 0 14px; padding: 4px 16px 12px; border: 1px solid var(--accent); border-radius: 10px; }
+.trainbox.hidden { display: none; }
+.trainbox ol { padding-left: 20px; margin: 6px 0; line-height: 1.5; }
+.trainbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+#trainSendBox { margin-top: 10px; }
+#trainSendBox.hidden, #trainSend.hidden { display: none; }
+#trainNote { width: 100%; margin-top: 4px; background: #1b1e26; color: var(--text); border: 1px solid #3a3f4b; border-radius: 8px; padding: 8px; font: inherit; font-size: 16px; }
+#trainSend { background: var(--accent); color: #1a1a1a; font-weight: 700; border: none; }
+#trainSent ul { margin: 6px 0 0; padding-left: 20px; }
+.trainswitch.hidden { display: none; }
+#trainDownload.hidden { display: none; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Entraînement du détecteur d'accords</h1>
+    <p class="tagline">Charge un morceau, corrige les accords faux, puis clique « Envoyer à Claude ». Chaque fiche m'aide à rendre la détection plus juste.</p>
+  </header>
+
+  <main>
+    <section id="upload" class="card">
+      <label id="dropzone" for="file">
+        <input type="file" id="file" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.mp4,.mov,.m4v,.webm,.mkv,audio/*,video/*">
+        <span id="dropText">Glisse un morceau ou une vidéo ici, ou clique pour choisir (MP3, WAV, MP4, MOV, WebM…)</span>
+      </label>
+      <div class="options">
+        <label>Accords
+          <select id="vocab">
+            <option value="simple">Simples (majeur / mineur) : idéal pour débuter</option>
+            <option value="full">Enrichis (7, maj7, m7)</option>
+          </select>
+        </label>
+        <label>Notation
+          <select id="notation">
+            <option value="latin">Do Ré Mi</option>
+            <option value="english">C D E</option>
+          </select>
+        </label>
+        <button id="analyzeBtn" disabled>Analyser</button>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <section id="player" class="card hidden">
+      <div class="badges">
+        <div class="badge"><span class="label">Tonalité</span><strong id="keyInfo">–</strong></div>
+        <div class="badge"><span class="label">Tempo</span><strong id="tempoInfo">–</strong></div>
+        <label class="badge display">
+          <span class="label">Affichage des accords</span>
+          <select id="display">
+            <option value="real">Accords réels</option>
+            <option value="relative">Comme en Do (relatif à la tonalité)</option>
+          </select>
+        </label>
+      </div>
+      <p id="relInfo" class="relinfo"></p>
+      <p class="info">Accords principaux : <strong id="mainChords">–</strong></p>
+
+      <video id="video" controls playsinline class="hidden"></video>
+
+      <div id="strip" class="strip" title="Clique sur une case pour y aller">
+        <div id="track" class="track"></div>
+        <div class="playhead"></div>
+      </div>
+      <p id="nowLine" class="nowline"></p>
+      <div class="editrow">
+        <button id="editCurrent">✎ Corriger cet accord</button>
+        <button id="undoEdit" disabled>↶ Annuler la correction</button>
+        <button id="resetEdits" class="hidden">Revenir à l'analyse automatique</button>
+        <label class="trainswitch"><input type="checkbox" id="trainMode"> Mode entraînement</label>
+      </div>
+      <div id="trainBox" class="trainbox hidden">
+        <h2>Mode entraînement</h2>
+        <ol>
+          <li>Écoute le morceau et corrige chaque accord faux : double-clic sur la case, ou « ✎ Corriger cet accord ». Les cases corrigées sont marquées d’un ✎.</li>
+          <li>Quand tout le morceau est juste, coche « Morceau entièrement vérifié ».</li>
+          <li>Copie (ou télécharge) la fiche et envoie-la-moi dans la discussion, avec le fichier du morceau si je ne l'ai pas encore. Je m'en sers pour régler la détection sur tes morceaux.</li>
+        </ol>
+        <p id="trainCount" class="hint"></p>
+        <label><input type="checkbox" id="trainVerified"> Morceau entièrement vérifié (tous les accords sont justes)</label>
+        <div id="trainSendBox" class="hidden">
+          <label for="trainNote">Un commentaire pour Claude (facultatif) :</label>
+          <textarea id="trainNote" rows="2" placeholder="Ex. : le refrain est en Fa, la basse joue souvent la quinte…"></textarea>
+        </div>
+        <div class="trainbtns">
+          <button id="trainSend" class="primary hidden">Envoyer à Claude</button>
+          <button id="trainCopy" class="primary">Copier la fiche d'entraînement</button>
+          <button id="trainDownload">Télécharger la fiche</button>
+        </div>
+        <p id="trainStatus" class="hint"></p>
+        <div id="trainSent" class="hint"></div>
+      </div>
+
+      <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">
+        <div class="editor-box">
+          <h3 id="editorTitle">Corriger l'accord</h3>
+          <div class="label">Note de l'accord</div>
+          <div id="rootBtns" class="btns"></div>
+          <div class="label">Type</div>
+          <div id="qualBtns" class="btns"></div>
+          <p id="editorPreview" class="preview"></p>
+          <div class="btns">
+            <button id="applyCell" class="primary">Appliquer à cette mesure</button>
+            <button id="applyBlock">Appliquer à tout le bloc</button>
+            <button id="cancelEdit">Fermer</button>
+          </div>
+        </div>
+      </div>
+
+      <audio id="audio" controls></audio>
+
+      <div class="controls">
+        <button id="playBtn" class="play">▶ Lecture</button>
+        <label>Vitesse
+          <select id="speed">
+            <option value="0.5">50 %</option>
+            <option value="0.75">75 %</option>
+            <option value="0.9">90 %</option>
+            <option value="1" selected>100 %</option>
+          </select>
+        </label>
+        <label>Zoom
+          <select id="zoom">
+            <option value="45">Petit</option>
+            <option value="70" selected>Moyen</option>
+            <option value="100">Grand</option>
+          </select>
+        </label>
+        <button id="loopA">Début de boucle</button>
+        <button id="loopB">Fin de boucle</button>
+        <button id="loopClear">Sans boucle</button>
+        <span id="loopInfo"></span>
+      </div>
+      <div id="stemsBox" class="stems">
+        <h2>Pistes séparées</h2>
+        <p id="sepHint" class="hint">Sépare le morceau en basse, batterie, clavier, guitare, voix lead, chœurs et autres. Compte 2 à 5 minutes pour une chanson (le premier usage télécharge aussi les modèles, ~200 Mo).</p>
+        <button id="separateBtn" class="primary">Séparer les pistes</button>
+        <div id="sepProgress" class="sepprogress hidden"><div id="sepBar"></div></div>
+        <p id="sepStatus" class="hint"></p>
+        <div id="mixer" class="mixer"></div>
+      </div>
+
+      <p class="hint">Double-clic sur une case pour corriger un accord faux. Barre d'espace : lecture / pause. Flèches gauche / droite : reculer / avancer d'une mesure.</p>
+    </section>
+  </main>
+
+  <script>
+// Analyse des accords directement dans le navigateur (aucune installation).
+// Même principe que backend/analysis.py : temps -> chroma par temps ->
+// gabarits d'accords -> lissage Viterbi -> tonalité et premiers temps de mesure.
+// Expose window.analyzeAudio(arrayBuffer, vocab, onProgress) -> Promise<résultat>.
+(function () {
+  const SR = 22050, N = 4096, HOP = 512;
+  const SHARP = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const FLAT = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+  const QUALITIES = {
+    "": [{ 0: 1, 4: 1, 7: 1 }, 0],
+    m: [{ 0: 1, 3: 1, 7: 1 }, 0],
+    "7": [{ 0: 1, 4: 1, 7: 1, 10: 0.8 }, 0.03],
+    maj7: [{ 0: 1, 4: 1, 7: 1, 11: 0.8 }, 0.03],
+    m7: [{ 0: 1, 3: 1, 7: 1, 10: 0.8 }, 0.03],
+  };
+  const VOCABS = { simple: ["", "m"], full: ["", "m", "7", "maj7", "m7"] };
+  const KK_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const KK_MIN = [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const FLAT_MAJ = new Set([5, 10, 3, 8, 1, 6]), FLAT_MIN = new Set([2, 7, 0, 5, 10, 3]);
+
+  // Une trame couvre [f*HOP, f*HOP + N] : on la date à son centre, avec un petit
+  // décalage car une attaque se voit dès qu'elle entre dans la fenêtre.
+  const FRAME_OFFSET = 0.04;
+  const frameTime = (f) => Math.max(0, (f * HOP + N / 2) / SR + FRAME_OFFSET);
+
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  async function decode(arrayBuffer) {
+    if (arrayBuffer instanceof Float32Array) return arrayBuffer; // signal déjà prêt (mono, SR)
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new Ctx();
+    let buf;
+    try {
+      buf = await ctx.decodeAudioData(arrayBuffer);
+    } catch (e) {
+      throw new Error("ce navigateur ne sait pas lire le son de ce fichier. Essaie avec Chrome ou Edge, ou un autre format (MP4, MP3, WAV).");
+    }
+    ctx.close && ctx.close();
+    const len = Math.ceil(buf.duration * SR);
+    const off = new OfflineAudioContext(1, len, SR);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    const out = await off.startRendering();
+    return out.getChannelData(0);
+  }
+
+  // FFT radix-2 en place (re, im).
+  function makeFFT(n) {
+    const levels = Math.log2(n), rev = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      let x = i, r = 0;
+      for (let j = 0; j < levels; j++) { r = (r << 1) | (x & 1); x >>= 1; }
+      rev[i] = r;
+    }
+    const cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos((2 * Math.PI * i) / n); sin[i] = Math.sin((2 * Math.PI * i) / n); }
+    return function (re, im) {
+      for (let i = 0; i < n; i++) {
+        const j = rev[i];
+        if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+      }
+      for (let size = 2; size <= n; size *= 2) {
+        const half = size / 2, step = n / size;
+        for (let i = 0; i < n; i += size) {
+          for (let j = i, k = 0; j < i + half; j++, k += step) {
+            const l = j + half;
+            const tre = re[l] * cos[k] + im[l] * sin[k];
+            const tim = -re[l] * sin[k] + im[l] * cos[k];
+            re[l] = re[j] - tre; im[l] = im[j] - tim;
+            re[j] += tre; im[j] += tim;
+          }
+        }
+      }
+    };
+  }
+
+  async function features(y, onProgress) {
+    const nFrames = Math.max(1, Math.floor((y.length - N) / HOP) + 1);
+    const fft = makeFFT(N);
+    const win = new Float64Array(N);
+    for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+    // Correspondance case FFT -> classe de note (80 Hz - 2,5 kHz).
+    const binPc = new Int8Array(N / 2).fill(-1), binW = new Float64Array(N / 2);
+    for (let k = 1; k < N / 2; k++) {
+      const f = (k * SR) / N;
+      if (f >= 100 && f <= 2500) {
+        const midi = 69 + 12 * Math.log2(f / 440);
+        binPc[k] = ((Math.round(midi) % 12) + 12) % 12;
+        binW[k] = Math.cos(Math.PI * (midi - Math.round(midi))) ** 2; // centre du demi-ton
+      }
+    }
+    const chroma = Array.from({ length: nFrames }, () => new Float64Array(12));
+    const chromaLin = Array.from({ length: nFrames }, () => new Float64Array(12)); // pour le tempo
+    // Spectre (zone des notes) gardé pour séparer harmonique / percussions.
+    let kLo = 0, kHi = 0;
+    for (let k = 1; k < N / 2; k++) if (binPc[k] >= 0) { if (!kLo) kLo = k; kHi = k; }
+    const K = kHi - kLo + 1, spec = new Float32Array(nFrames * K);
+    const onset = new Float64Array(nFrames), rms = new Float64Array(nFrames);
+    let prevLog = new Float64Array(N / 2);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let t = 0; t < nFrames; t++) {
+      const off = t * HOP;
+      let e = 0;
+      for (let i = 0; i < N; i++) { const v = y[off + i] || 0; re[i] = v * win[i]; im[i] = 0; e += v * v; }
+      rms[t] = Math.sqrt(e / N);
+      fft(re, im);
+      let flux = 0;
+      const curLog = new Float64Array(N / 2);
+      for (let k = 1; k < N / 2; k++) {
+        const mag = Math.hypot(re[k], im[k]);
+        if (k >= kLo && k <= kHi) spec[t * K + k - kLo] = mag;
+        curLog[k] = Math.log1p(10 * mag);
+        const d = curLog[k] - prevLog[k];
+        if (d > 0 && k < 1200) flux += d;
+      }
+      onset[t] = t ? flux : 0;
+      prevLog = curLog;
+      if (t % 400 === 0) { onProgress && onProgress(0.1 + (0.4 * t) / nFrames); await tick(); }
+    }
+    // Séparation harmonique / percussive (comme HPSS) : un son tenu (note) est stable dans
+    // le temps, une percussion est étalée sur toutes les fréquences. On garde la partie tenue.
+    const cfg = window.__cfg || {};
+    const HW = cfg.hw || 8, PW = cfg.pw || 8; // demi-fenêtres (trames, cases)
+    const buf = new Float32Array(2 * Math.max(HW, PW) + 1);
+    const med = (n) => { const a = buf.subarray(0, n).sort(); return a[n >> 1]; };
+    const harm = new Float32Array(K);
+    for (let t = 0; t < nFrames; t++) {
+      const t0 = Math.max(0, t - HW), t1 = Math.min(nFrames - 1, t + HW);
+      for (let j = 0; j < K; j++) {
+        let n = 0;
+        for (let u = t0; u <= t1; u++) buf[n++] = spec[u * K + j];
+        harm[j] = med(n);
+      }
+      const c = chroma[t], row = t * K;
+      for (let j = 0; j < K; j++) {
+        let n = 0;
+        for (let v = Math.max(0, j - PW); v <= Math.min(K - 1, j + PW); v++) buf[n++] = spec[row + v];
+        const perc = med(n), h = harm[j];
+        const mask = cfg.nohpss ? 1 : (h * h) / (h * h + perc * perc + 1e-12);
+        const m = spec[row + j] * mask;
+        const k = j + kLo;
+        c[binPc[k]] += binW[k] * (cfg.compress === "log" ? Math.log1p(m) : cfg.compress === "none" ? m : Math.sqrt(m));
+        chromaLin[t][binPc[k]] += binW[k] * m;
+      }
+      if (t % 300 === 0) { onProgress && onProgress(0.5 + (0.2 * t) / nFrames); await tick(); }
+    }
+    // Onset : on retire la moyenne locale.
+    const w = 16, env = new Float64Array(nFrames);
+    for (let t = 0; t < nFrames; t++) {
+      let s = 0, n = 0;
+      for (let j = Math.max(0, t - w); j <= Math.min(nFrames - 1, t + w); j++) { s += onset[j]; n++; }
+      env[t] = Math.max(0, onset[t] - s / n);
+    }
+    let sd = 0;
+    for (const v of env) sd += v * v;
+    sd = Math.sqrt(sd / nFrames) || 1;
+    for (let t = 0; t < nFrames; t++) env[t] /= sd;
+    return { chroma, chromaLin, onset: env, rms, nFrames };
+  }
+
+  // Chroma de la basse (30-250 Hz) : la note la plus grave indique souvent la fondamentale de l'accord.
+  // Basse : pour chaque note grave possible (Mi1 à Mi3), on additionne l'énergie de sa
+  // fréquence et de ses harmoniques (x2, x3, x4). La note qui sonne le plus fort ainsi est
+  // la note jouée par la basse. Les sons brefs (grosse caisse) sont retirés avant.
+  async function bassFeatures(y) {
+    const cfg = window.__cfg || {};
+    const NB = cfg.nb || 8192, HB = 1024, fft = makeFFT(NB);
+    const n = Math.max(1, Math.floor((y.length - NB) / HB) + 1);
+    const win = new Float64Array(NB);
+    for (let i = 0; i < NB; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / NB);
+    const kMax = Math.ceil((4 * 170 * NB) / SR) + 2;
+    const mags = [], times = [];
+    const re = new Float64Array(NB), im = new Float64Array(NB);
+    for (let t = 0; t < n; t++) {
+      const off = t * HB;
+      for (let i = 0; i < NB; i++) { re[i] = (y[off + i] || 0) * win[i]; im[i] = 0; }
+      fft(re, im);
+      const m = new Float32Array(kMax + 1);
+      for (let k = 0; k <= kMax; k++) m[k] = Math.hypot(re[k], im[k]);
+      mags.push(m);
+      times.push((off + NB / 2) / SR);
+      if (t % 100 === 0) await tick();
+    }
+    const HW = 4, buf = new Float32Array(2 * HW + 1);
+    const H = [1, 0.8, 0.6, 0.4];
+    const out = [];
+    const clean = new Float32Array(kMax + 1);
+    for (let t = 0; t < n; t++) {
+      for (let k = 0; k <= kMax; k++) {
+        let q = 0;
+        for (let u = Math.max(0, t - HW); u <= Math.min(n - 1, t + HW); u++) buf[q++] = mags[u][k];
+        clean[k] = Math.min(mags[t][k], buf.subarray(0, q).sort()[q >> 1]);
+      }
+      const at = (f) => { const x = (f * NB) / SR, k = Math.floor(x), fr = x - k; return (1 - fr) * clean[k] + fr * clean[k + 1]; };
+      const c = new Float64Array(12);
+      let best = -1, bestV = 0;
+      const sal = [];
+      for (let midi = 28; midi <= 52; midi++) {
+        const f0 = 440 * 2 ** ((midi - 69) / 12);
+        let v = 0;
+        H.forEach((w, h) => { v += w * at(f0 * (h + 1)); });
+        sal.push(v);
+        if (v > bestV) { bestV = v; best = midi; }
+      }
+      // La note gagnante compte pleinement, les autres un peu.
+      sal.forEach((v, i) => { const pc = (28 + i) % 12; c[pc] = Math.max(c[pc], (28 + i === best ? 1 : 0.3) * v); });
+      out.push(c);
+      if (t % 200 === 0) await tick();
+    }
+    return { bass: out, times };
+  }
+
+  // Choix du tempo : parmi plusieurs candidats (tempo trouvé, double, moitié, 3/4, 4/3…),
+  // on garde celui dont les temps tombent juste avec le rythme des changements d'accords
+  // (un accord dure en général 2, 4 ou 8 temps). Ça évite de prendre un motif rythmique
+  // de percussions (ex. en amapiano) pour le tempo.
+  function chooseTempo(env, chroma) {
+    const fps = SR / HOP;
+    const acf = (bpm) => {
+      const lag = (60 * fps) / bpm, l0 = Math.floor(lag), fr = lag - l0;
+      let ac = 0;
+      for (let t = l0 + 1; t < env.length; t++) ac += env[t] * ((1 - fr) * env[t - l0] + fr * env[t - l0 - 1]);
+      return ac / (env.length - l0);
+    };
+    // Courbe de changement harmonique : différence de chroma entre la demi-seconde avant et après.
+    const n = chroma.length, w = Math.round(0.25 * fps);
+    const norm = chroma.map((c) => { const m = Math.hypot(...c) || 1; return c.map((v) => v / m); });
+    const cum = [new Float64Array(12)];
+    for (let t = 0; t < n; t++) { const r = cum[t].slice(); for (let p = 0; p < 12; p++) r[p] += norm[t][p]; cum.push(r); }
+    const nov = new Float64Array(n);
+    for (let t = w; t < n - w; t++) {
+      let d = 0;
+      for (let p = 0; p < 12; p++) { const a = cum[t][p] - cum[t - w][p], b = cum[t + w][p] - cum[t][p]; d += (a - b) ** 2; }
+      nov[t] = Math.sqrt(d) / w;
+    }
+    const mean = nov.reduce((a, b) => a + b, 0) / n;
+    for (let t = 0; t < n; t++) nov[t] = Math.max(0, nov[t] - mean);
+    const nacf = (lag) => {
+      const l0 = Math.floor(lag), fr = lag - l0;
+      let s = 0;
+      for (let t = l0 + 1; t < n; t++) s += nov[t] * ((1 - fr) * nov[t - l0] + fr * nov[t - l0 - 1]);
+      return s / (n - l0);
+    };
+    // « Peigne » : avec le bon tempo, les changements d'accords reviennent toutes les
+    // 4 temps (une mesure), et aussi toutes les 2 ou 8 temps.
+    const comb = (bpm) => {
+      const b = (60 * fps) / bpm;
+      return 0.5 * nacf(2 * b) + nacf(4 * b) + 0.5 * nacf(8 * b) + 0.25 * nacf(16 * b);
+    };
+
+    // Candidats : maximum de l'autocorrélation (avec préférence autour de 110 BPM) et variantes.
+    let best = 0, base = 120;
+    for (let bpm = 60; bpm <= 200; bpm += 0.5) {
+      const v = acf(bpm) * Math.exp(-0.5 * Math.log2(bpm / 110) ** 2 / 0.6 ** 2);
+      if (v > best) { best = v; base = bpm; }
+    }
+    const cands = new Set();
+    for (const r of [1, 0.5, 2, 0.75, 4 / 3, 2 / 3, 1.5]) {
+      const c = base * r;
+      if (c < 60 || c > 180) continue;
+      // affiner localement
+      let bb = c, bv = -Infinity;
+      for (let d = -3; d <= 3; d += 0.5) { const v = acf(c + d); if (v > bv) { bv = v; bb = c + d; } }
+      cands.add(bb);
+    }
+    const acfBase = acf(base) || 1;
+    const combs = new Map([...cands].map((c) => [c, Math.max(0, comb(c))]));
+    const combMax = Math.max(...combs.values()) || 1;
+    // (une valeur négative ou nulle veut dire : ne colle pas du tout)
+    let pick = base, pickScore = -Infinity;
+    for (const c of cands) {
+      const prior = Math.exp(-0.5 * Math.log2(c / 110) ** 2 / 0.8 ** 2);
+      const score = Math.sqrt(Math.max(0, acf(c)) / acfBase) * prior * (combs.get(c) / combMax) ** 3;
+      if (score > pickScore) { pickScore = score; pick = c; }
+    }
+    return (60 * fps) / pick;
+  }
+
+  // Suivi des temps par programmation dynamique (Ellis 2007).
+  function trackBeats(env, period) {
+    const n = env.length, score = new Float64Array(n), back = new Int32Array(n).fill(-1);
+    const tight = 100;
+    for (let t = 0; t < n; t++) {
+      let bestV = -Infinity, bestJ = -1;
+      for (let j = Math.max(0, Math.floor(t - 2 * period)); j <= t - Math.round(period / 2); j++) {
+        const v = score[j] - tight * Math.log((t - j) / period) ** 2;
+        if (v > bestV) { bestV = v; bestJ = j; }
+      }
+      score[t] = env[t] + (bestJ >= 0 ? Math.max(0, bestV) : 0);
+      back[t] = bestV > 0 ? bestJ : -1;
+    }
+    let end = n - 1, bestS = -Infinity;
+    for (let t = Math.max(0, Math.floor(n - period)); t < n; t++) if (score[t] > bestS) { bestS = score[t]; end = t; }
+    const beats = [];
+    for (let t = end; t >= 0; t = back[t]) { beats.push(t); if (back[t] < 0) break; }
+    return beats.reverse();
+  }
+
+  function median(arr) {
+    const s = Array.from(arr).sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
+  function buildTemplates(vocab) {
+    const out = [];
+    for (const q of VOCABS[vocab] || VOCABS.simple) {
+      const [iv, pen] = QUALITIES[q];
+      for (let root = 0; root < 12; root++) {
+        const v = new Float64Array(12);
+        for (const [i, w] of Object.entries(iv)) v[(root + +i) % 12] = w;
+        const nrm = Math.hypot(...v);
+        out.push({ root, q, v: v.map((x) => x / nrm), pen });
+      }
+    }
+    return out;
+  }
+
+  function viterbi(logp, selfProb) {
+    const S = logp.length, T = logp[0].length;
+    let prev = logp.map((r) => r[0] - Math.log(S));
+    const bp = [];
+    for (let t = 1; t < T; t++) {
+      const sp = typeof selfProb === "number" ? selfProb : selfProb[t];
+      const ls = Math.log(sp), lo = Math.log((1 - sp) / (S - 1));
+      let mi = 0;
+      for (let s = 1; s < S; s++) if (prev[s] > prev[mi]) mi = s;
+      const cur = new Float64Array(S), b = new Int32Array(S);
+      for (let s = 0; s < S; s++) {
+        const stay = prev[s] + ls, move = prev[mi] + lo;
+        if (stay >= move) { cur[s] = stay + logp[s][t]; b[s] = s; } else { cur[s] = move + logp[s][t]; b[s] = mi; }
+      }
+      bp.push(b); prev = cur;
+    }
+    let s = 0;
+    for (let i = 1; i < S; i++) if (prev[i] > prev[s]) s = i;
+    const path = [s];
+    for (let t = T - 2; t >= 0; t--) { s = bp[t][s]; path.push(s); }
+    return path.reverse();
+  }
+
+  function corr(a, b) {
+    const ma = a.reduce((x, y) => x + y) / a.length, mb = b.reduce((x, y) => x + y) / b.length;
+    let n = 0, da = 0, db = 0;
+    for (let i = 0; i < a.length; i++) { n += (a[i] - ma) * (b[i] - mb); da += (a[i] - ma) ** 2; db += (b[i] - mb) ** 2; }
+    return n / Math.sqrt(da * db || 1);
+  }
+
+  // bassBuffer (facultatif) : piste de basse isolée par la séparation des pistes.
+  // harmBuffer (facultatif) : instruments harmoniques seuls (sans batterie ni voix) ;
+  // les notes des accords sont alors lues dessus, le tempo reste calculé sur le morceau complet.
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null, harmBuffer = null) {
+    onProgress && onProgress(0.02);
+    const y = await decode(arrayBuffer);
+    const duration = y.length / SR;
+    if (duration < 1) throw new Error("Le morceau est trop court (moins d'une seconde).");
+    onProgress && onProgress(0.1);
+    let { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
+    if (harmBuffer) {
+      const h = await decode(harmBuffer);
+      const hf = await features(h.length >= y.length ? h.subarray(0, y.length) : (() => { const z = new Float32Array(y.length); z.set(h); return z; })());
+      chroma = hf.chroma;
+    }
+    onProgress && onProgress(0.72);
+    await tick();
+    const bassSignal = bassBuffer ? await decode(bassBuffer) : y;
+    const { bass, times: bassTimes } = await bassFeatures(bassSignal);
+    onProgress && onProgress(0.8);
+
+    const period = chooseTempo(onset, chromaLin);
+    let beatFrames = trackBeats(onset, period);
+    let tempo = (60 * SR) / HOP / period;
+    if (beatFrames.length > 8) {
+      // Tempo affiné à partir de l'écart moyen entre les temps trouvés.
+      const mean = (beatFrames[beatFrames.length - 1] - beatFrames[0]) / (beatFrames.length - 1);
+      tempo = (60 * SR) / HOP / mean;
+    }
+    if (beatFrames.length < 2) {
+      beatFrames = [];
+      for (let t = 0; t < nFrames; t += Math.round((0.5 * SR) / HOP)) beatFrames.push(t);
+      tempo = 0;
+    }
+    onProgress && onProgress(0.85);
+    await tick();
+
+    // Segments : [0, b0), [b0, b1), ..., [bn, fin)
+    const bounds = [0, ...beatFrames, nFrames];
+    const segChroma = [], segEnergy = [], segTimes = [], segBass = [];
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const a = bounds[i], b = Math.max(bounds[i + 1], a + 1);
+      if (a >= nFrames) break;
+      const c = new Float64Array(12);
+      for (let p = 0; p < 12; p++) {
+        const vals = [];
+        for (let t = a; t < Math.min(b, nFrames); t++) vals.push(chroma[t][p]);
+        c[p] = median(vals);
+      }
+      let e = 0;
+      for (let t = a; t < Math.min(b, nFrames); t++) e += rms[t];
+      segChroma.push(c);
+      segEnergy.push(e / (Math.min(b, nFrames) - a));
+      const st = i === 0 ? 0 : frameTime(a), en = i + 1 < bounds.length - 1 ? frameTime(bounds[i + 1]) : duration;
+      segTimes.push([st, en]);
+      const bc = new Float64Array(12);
+      let nb = 0;
+      bassTimes.forEach((bt, j) => { if (bt >= st && bt < en) { nb++; for (let p = 0; p < 12; p++) bc[p] += bass[j][p]; } });
+      if (!nb) { // segment très court : trame de basse la plus proche
+        let j = 0;
+        for (let k = 1; k < bassTimes.length; k++) if (Math.abs(bassTimes[k] - (st + en) / 2) < Math.abs(bassTimes[j] - (st + en) / 2)) j = k;
+        if (bass[j]) bc.set(bass[j]);
+      }
+      const bm = Math.max(...bc) || 1;
+      segBass.push(bc.map((v) => v / bm));
+    }
+
+    // Accords
+    const tpl = buildTemplates(vocab);
+    const maxE = Math.max(...segEnergy) || 1;
+    const T = segChroma.length, beta = 25;
+    // Basse lissée sur plusieurs temps : une note de passage brève compte peu,
+    // la note sur laquelle la basse revient (la fondamentale) compte beaucoup.
+    const BW = (window.__cfg && window.__cfg.bassWin !== undefined) ? window.__cfg.bassWin : 2;
+    const segBassS = segBass.map((_, i) => {
+      const acc = new Float64Array(12);
+      for (let j = Math.max(0, i - BW); j <= Math.min(segBass.length - 1, i + BW); j++) {
+        const w = 1 / (1 + Math.abs(j - i));
+        for (let p = 0; p < 12; p++) acc[p] += w * segBass[j][p];
+      }
+      const m = Math.max(...acc) || 1;
+      return acc.map((v) => v / m);
+    });
+    const BASS_W = (window.__cfg && window.__cfg.bassW !== undefined) ? window.__cfg.bassW : bassBuffer ? 0.7 : 0.4; // basse isolée : on lui fait davantage confiance
+    const scores = tpl.map((tp) => segChroma.map((c, i) => {
+      const nrm = Math.hypot(...c) || 1e-9;
+      let d = 0;
+      for (let p = 0; p < 12; p++) d += tp.v[p] * c[p];
+      // La basse joue surtout la fondamentale, parfois la tierce ou la quinte (renversements).
+      const bs = segBassS[i], third = tp.q.startsWith("m") && !tp.q.startsWith("maj") ? 3 : 4;
+      const bassFit = Math.max(bs[tp.root], 0.5 * bs[(tp.root + third) % 12], 0.6 * bs[(tp.root + 7) % 12]);
+      return d / nrm - tp.pen + BASS_W * bassFit;
+    }));
+    scores.push(segEnergy.map((e) => Math.min(1, Math.max(0, 1 - e / maxE / 0.08))));
+    const logp = scores.map((r) => new Float64Array(T));
+    for (let t = 0; t < T; t++) {
+      let mx = -Infinity;
+      for (const r of scores) mx = Math.max(mx, r[t]);
+      let z = 0;
+      for (const r of scores) z += Math.exp(beta * (r[t] - mx));
+      scores.forEach((r, s) => { logp[s][t] = beta * (r[t] - mx) - Math.log(z); });
+    }
+    // 1er passage : lissage simple, pour trouver où tombent les premiers temps de mesure.
+    let states = viterbi(logp, 0.9);
+    const counts = [0, 0, 0, 0];
+    for (let i = 1; i < states.length; i++) if (states[i] !== states[i - 1]) counts[(i - 1) % 4]++;
+    const phase = counts.indexOf(Math.max(...counts));
+    // 2e passage : un changement d'accord est probable sur le 1er temps, possible sur le 3e,
+    // rare sur les temps 2 et 4. Le segment i commence au temps (i - 1).
+    const selfP = new Float64Array(T);
+    for (let i = 0; i < T; i++) {
+      const pos = (((i - 1 - phase) % 4) + 4) % 4;
+      selfP[i] = pos === 0 ? 0.6 : pos === 2 ? 0.9 : 0.985;
+    }
+    states = viterbi(logp, selfP);
+
+    // Durée minimale : un accord de moins de 2 temps est fondu dans son voisin le plus probable.
+    const MIN_BEATS = 2;
+    for (let pass = 0; pass < 3; pass++) {
+      let i = 0;
+      while (i < T) {
+        let j = i;
+        while (j + 1 < T && states[j + 1] === states[i]) j++;
+        const len = j - i + 1;
+        if (len < MIN_BEATS && T > MIN_BEATS) {
+          const cand = [];
+          if (i > 0) cand.push(states[i - 1]);
+          if (j + 1 < T) cand.push(states[j + 1]);
+          let best = cand[0], bestS = -Infinity;
+          for (const c of cand) {
+            let sc = 0;
+            for (let k = i; k <= j; k++) sc += logp[c][k];
+            if (sc > bestS) { bestS = sc; best = c; }
+          }
+          if (best !== undefined) for (let k = i; k <= j; k++) states[k] = best;
+        }
+        i = j + 1;
+      }
+    }
+
+    // Tonalité : on combine le profil des notes (Krumhansl) et les accords trouvés.
+    // Un accord qui appartient à la gamme compte pour la tonalité, surtout I, IV et V.
+    const mean = new Array(12).fill(0);
+    for (const c of chroma) for (let p = 0; p < 12; p++) mean[p] += c[p];
+    const DEG_MAJ = { 0: [""], 2: ["m"], 4: ["m"], 5: [""], 7: ["", "7"], 9: ["m"] };
+    const W_MAJ = { 0: 1.2, 5: 1, 7: 1, 9: 0.8, 2: 0.7, 4: 0.6 };
+    const chordDur = {};
+    let firstS = -1, lastS = -1;
+    states.forEach((st, i) => {
+      if (st >= tpl.length) return;
+      chordDur[st] = (chordDur[st] || 0) + segTimes[i][1] - segTimes[i][0];
+      if (firstS < 0) firstS = st;
+      lastS = st;
+    });
+    const totalDur = Object.values(chordDur).reduce((a, b) => a + b, 0) || 1;
+    let key = { r: 0, mode: "major", s: -Infinity };
+    for (let r = 0; r < 12; r++) {
+      for (const [mode, prof] of [["major", KK_MAJ], ["minor", KK_MIN]]) {
+        const rolled = prof.map((_, i) => prof[(i - r + 12) % 12]);
+        let s = 0.5 * corr(mean, rolled);
+        const majTonic = mode === "major" ? r : (r + 3) % 12; // gamme majeure relative
+        for (const [st, d] of Object.entries(chordDur)) {
+          const tp = tpl[st], deg = (tp.root - majTonic + 12) % 12;
+          const q = tp.q === "m" || tp.q === "m7" ? "m" : "";
+          const fits = DEG_MAJ[deg] && DEG_MAJ[deg].includes(q);
+          // en mineur, le V majeur (accord de dominante) est courant
+          const minorV = mode === "minor" && (tp.root - r + 12) % 12 === 7 && q === "";
+          s += (d / totalDur) * (fits ? W_MAJ[deg] : minorV ? 0.8 : -0.8);
+        }
+        // l'accord de tonique au début ou à la fin du morceau
+        const tonicQ = mode === "major" ? "" : "m";
+        for (const st of [firstS, lastS]) {
+          if (st >= 0 && tpl[st].root === r && (tpl[st].q === tonicQ || tpl[st].q.startsWith(tonicQ) && tonicQ)) s += 0.15;
+        }
+        if (mode === "minor") {
+          // départager majeur / mineur relatif : qui de I ou vi domine ?
+          const dur = (root, q) => Object.entries(chordDur).filter(([st]) => tpl[st].root === root && (q ? tpl[st].q.startsWith("m") && !tpl[st].q.startsWith("maj") : !tpl[st].q.startsWith("m") || tpl[st].q.startsWith("maj"))).reduce((a, [, d]) => a + d, 0);
+          s += 0.4 * (dur(r, true) - dur((r + 3) % 12, false)) / totalDur;
+        }
+        if (s > key.s) key = { r, mode, s };
+      }
+    }
+    const names = (key.mode === "major" ? FLAT_MAJ : FLAT_MIN).has(key.r) ? FLAT : SHARP;
+
+    const label = (s) => (s >= tpl.length ? "N" : names[tpl[s].root] + tpl[s].q);
+    const notes = (s) => s >= tpl.length ? [] :
+      Object.keys(QUALITIES[tpl[s].q][0]).map(Number).sort((a, b) => a - b).map((i) => names[(tpl[s].root + i) % 12]);
+    const r3 = (x) => Math.round(x * 1000) / 1000;
+    const chords = [];
+    states.forEach((s, i) => {
+      const [start, end] = segTimes[i];
+      if (end <= start) return;
+      const l = label(s), last = chords[chords.length - 1];
+      if (last && last.label === l) last.end = r3(end);
+      else chords.push({ start: r3(start), end: r3(end), label: l, notes: notes(s) });
+    });
+
+    const beats = beatFrames.map((f) => r3(frameTime(f)));
+    const downbeats = beats.filter((_, i) => i % 4 === phase);
+
+    const totals = {};
+    for (const c of chords) if (c.label !== "N") totals[c.label] = (totals[c.label] || 0) + c.end - c.start;
+    const mainChords = Object.entries(totals).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    onProgress && onProgress(1);
+
+    return {
+      duration: r3(duration),
+      tempo: Math.round(tempo * 10) / 10,
+      key: { root: names[key.r], mode: key.mode },
+      beats, downbeats, chords, main_chords: mainChords,
+      vocab: VOCABS[vocab] ? vocab : "simple",
+    };
+  }
+
+  window.analyzeAudio = analyzeAudio;
+  window.ANALYSIS_SR = SR;
+})();
+</script>
+  <script>
+// Séparation des pistes directement dans le navigateur (modèle Demucs 6 pistes, format ONNX).
+// Le modèle (~136 Mo) est téléchargé une fois puis gardé en cache par le navigateur.
+// Le calcul tourne dans un « worker » pour que la page reste fluide pendant la séparation.
+(function () {
+  const ORT_VER = "1.31.1";
+  const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
+  const MODEL_URL = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx";
+  const SR = 44100;
+  // Ordre des pistes en sortie du modèle htdemucs_6s.
+  const SOURCES = ["drums", "bass", "other", "vocals", "guitar", "piano"];
+  const LABELS = { bass: "Basse", drums: "Batterie", piano: "Clavier", guitar: "Guitare", vocals: "Voix (lead + chœurs)", other: "Autres" };
+  const SHOW_ORDER = ["bass", "drums", "piano", "guitar", "vocals", "other"];
+
+  // Code du worker. Il reçoit le morceau en stéréo 44,1 kHz et renvoie les 6 pistes.
+  function workerMain() {
+    let session = null;
+    const post = (m, t) => self.postMessage(m, t || []);
+
+    async function loadModel(url) {
+      let cache = null;
+      try { cache = await caches.open("detecteur-accords-modeles"); } catch (e) { cache = null; }
+      if (cache) {
+        const hit = await cache.match(url);
+        if (hit) { post({ type: "progress", phase: "model", p: 1, cached: true }); return new Uint8Array(await hit.arrayBuffer()); }
+      }
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`téléchargement du modèle impossible (${r.status})`);
+      const total = +r.headers.get("content-length") || 136e6;
+      const reader = r.body.getReader();
+      const parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        got += value.length;
+        post({ type: "progress", phase: "model", p: Math.min(1, got / total) });
+      }
+      const buf = new Uint8Array(got);
+      let o = 0;
+      for (const p of parts) { buf.set(p, o); o += p.length; }
+      if (cache) { try { await cache.put(url, new Response(new Blob([buf]), { headers: { "content-type": "application/octet-stream" } })); } catch (e) { /* cache plein : tant pis */ } }
+      return buf;
+    }
+
+    self.onmessage = async (ev) => {
+      const { ortBase, modelUrl, left, right, nSources } = ev.data;
+      try {
+        if (!self.ort) {
+          importScripts(ortBase + "ort.wasm.min.js");
+          ort.env.wasm.wasmPaths = ortBase;
+          ort.env.wasm.numThreads = 1;
+        }
+        if (!session) {
+          let model = await loadModel(modelUrl);
+          post({ type: "progress", phase: "init", p: 0 });
+          // Réglages économes en mémoire : le navigateur limite la mémoire de calcul à 4 Go.
+          session = await ort.InferenceSession.create(model, {
+            executionProviders: ["wasm"], graphOptimizationLevel: "disabled", // l'optimisation du graphe ferait exploser la mémoire (> 4 Go)
+            enableCpuMemArena: false, enableMemPattern: false,
+          });
+          model = null;
+        }
+        const N = 343980;               // longueur fixe d'un bloc (7,8 s)
+        const overlap = Math.floor(N / 4);
+        const stride = N - overlap;
+        const len = left.length;
+        const nChunks = Math.max(1, Math.ceil(len / stride));
+        const win = new Float32Array(N).fill(1);
+        for (let i = 0; i < overlap; i++) { const v = i / (overlap - 1); win[i] = v; win[N - 1 - i] = v; }
+        const out = [];
+        for (let s = 0; s < nSources; s++) out.push([new Float32Array(len), new Float32Array(len)]);
+        const weight = new Float32Array(len);
+        const x = new Float32Array(2 * N);
+        const t0 = Date.now();
+        for (let c = 0; c < nChunks; c++) {
+          const start = c * stride;
+          const end = Math.min(start + N, len);
+          const cl = end - start;
+          x.fill(0);
+          x.set(left.subarray(start, end), 0);
+          x.set(right.subarray(start, end), N);
+          const res = await session.run({ mix: new ort.Tensor("float32", x, [1, 2, N]) });
+          const y = res.stems.data; // (1, S, 2, N)
+          for (let s = 0; s < nSources; s++) {
+            for (let ch = 0; ch < 2; ch++) {
+              const base = (s * 2 + ch) * N;
+              const dst = out[s][ch];
+              for (let i = 0; i < cl; i++) dst[start + i] += y[base + i] * win[i];
+            }
+          }
+          for (let i = 0; i < cl; i++) weight[start + i] += win[i];
+          res.stems.dispose && res.stems.dispose();
+          const el = (Date.now() - t0) / 1000;
+          post({ type: "progress", phase: "sep", p: (c + 1) / nChunks, eta: el / (c + 1) * (nChunks - c - 1) });
+        }
+        for (let i = 0; i < len; i++) weight[i] = 1 / Math.max(weight[i], 1e-8);
+        const transfer = [];
+        for (const pair of out) for (const ch of pair) { for (let i = 0; i < len; i++) ch[i] *= weight[i]; transfer.push(ch.buffer); }
+        post({ type: "done", stems: out }, transfer);
+      } catch (err) {
+        post({ type: "error", message: String((err && err.message) || err) });
+      }
+    };
+  }
+
+  let worker = null;
+  function getWorker() {
+    if (!worker) {
+      const src = `(${workerMain.toString()})();`;
+      worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    }
+    return worker;
+  }
+
+  // Décode le fichier (audio ou vidéo) en stéréo 44,1 kHz.
+  async function decodeStereo(arrayBuffer) {
+    const ctx = new OfflineAudioContext(2, 1, SR);
+    const ab = await ctx.decodeAudioData(arrayBuffer);
+    const left = new Float32Array(ab.getChannelData(0));
+    const right = ab.numberOfChannels > 1 ? new Float32Array(ab.getChannelData(1)) : new Float32Array(left);
+    return { left, right };
+  }
+
+  // Fichier WAV 16 bits stéréo, lisible partout.
+  function toWav(l, r) {
+    const n = l.length;
+    const buf = new ArrayBuffer(44 + n * 4);
+    const v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + n * 4, true); w(8, "WAVE"); w(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+    v.setUint32(24, SR, true); v.setUint32(28, SR * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, n * 4, true);
+    const pcm = new Int16Array(buf, 44);
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(-1, Math.min(1, l[i])), b = Math.max(-1, Math.min(1, r[i]));
+      pcm[2 * i] = a < 0 ? a * 32768 : a * 32767;
+      pcm[2 * i + 1] = b < 0 ? b * 32768 : b * 32767;
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  // onProgress(message, fraction 0..1). Renvoie [{ key, label, url, name }].
+  async function separate(file, onProgress) {
+    onProgress("Lecture du morceau…", 0);
+    const { left, right } = await decodeStereo(await file.arrayBuffer());
+    const w = getWorker();
+    const stems = await new Promise((resolve, reject) => {
+      w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === "progress") {
+          if (m.phase === "model") onProgress(m.cached ? "Modèle déjà téléchargé." : `Téléchargement du modèle (une seule fois, ~136 Mo)… ${Math.round(m.p * 100)} %`, m.p * 0.15);
+          else if (m.phase === "init") onProgress("Préparation du modèle…", 0.15);
+          else {
+            const min = Math.ceil(m.eta / 60);
+            onProgress(`Séparation en cours… ${Math.round(m.p * 100)} % (encore ~${min} min)`, 0.15 + m.p * 0.8);
+          }
+        } else if (m.type === "done") resolve(m.stems);
+        else if (m.type === "error") reject(new Error(m.message));
+      };
+      w.onerror = (e) => reject(new Error(e.message || "le moteur de séparation n'a pas pu démarrer"));
+      w.postMessage({ ortBase: ORT_BASE, modelUrl: MODEL_URL, left, right, nSources: SOURCES.length }, [left.buffer, right.buffer]);
+    });
+    onProgress("Création des pistes…", 0.97);
+    const base = file.name.replace(/\.[^.]+$/, "");
+    return SHOW_ORDER.map((key) => {
+      const [l, r] = stems[SOURCES.indexOf(key)];
+      return { key, label: LABELS[key], url: URL.createObjectURL(toWav(l, r)), name: `${base} - ${LABELS[key]}.wav` };
+    });
+  }
+
+  window.browserSeparator = { separate, MODEL_URL, ORT_BASE };
+})();
+</script>
+  <script>
+// Interface : choix du fichier, analyse, et bande d'accords qui défile sous une tête de lecture fixe.
+
+const $ = (id) => document.getElementById(id);
+const fileInput = $("file");
+const dropzone = $("dropzone");
+
+let audio = $("audio"); // élément de lecture actif : <audio> ou <video>
+var analysis = null;
+let cells = [];      // cases de la bande : { start, end, label, notes, repeat, el }
+let bars = [];       // débuts de mesure (secondes)
+let loop = { a: null, b: null };
+let selectedFile = null;
+let pxPerSec = 140;
+let activeIdx = -1;
+
+const LATIN = { C: "Do", D: "Ré", E: "Mi", F: "Fa", G: "Sol", A: "La", B: "Si" };
+
+function formatNote(note) {
+  const letter = note[0];
+  const acc = note.slice(1).replace("#", "♯").replace("b", "♭");
+  return ($("notation").value === "latin" ? LATIN[letter] : letter) + acc;
+}
+
+// Affichage relatif « comme en Do » : on transpose tout pour que la tonalité devienne Do
+// (Do majeur, ou La mineur pour un morceau mineur). Ex. en Ré majeur : Sol s'affiche Fa, La s'affiche Sol.
+const REL_NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+function isRelative() { return $("display").value === "relative"; }
+function keyShift() {
+  if (!analysis) return 0;
+  const root = PC[analysis.key.root];
+  return analysis.key.mode === "major" ? root : (root + 3) % 12; // mineur : on se cale sur le relatif majeur
+}
+function shownNote(note) {
+  if (!isRelative()) return note;
+  return REL_NAMES[(PC[note] - keyShift() + 12) % 12];
+}
+function shownLabel(label) {
+  const m = label && label.match(/^([A-G][#b]?)(.*)$/);
+  return m ? shownNote(m[1]) + m[2] : label;
+}
+
+function formatChord(label) {
+  if (!label || label === "N") return "–";
+  const m = shownLabel(label).match(/^([A-G][#b]?)(.*)$/);
+  return m ? formatNote(m[1]) + m[2] : label;
+}
+function formatChordNotes(notes) { return notes.map((n) => formatNote(shownNote(n))).join(" – "); }
+
+// Une couleur fixe par accord : la fondamentale donne la teinte (Do = vert, Ré = rouge…),
+// un accord mineur prend une version plus sombre de la même teinte.
+const PC = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+const ROOT_COLORS = [
+  [130, 55, 42], // Do : vert
+  [170, 60, 38], // Do♯ / Ré♭ : turquoise
+  [0, 72, 52],   // Ré : rouge
+  [345, 55, 42], // Ré♯ / Mi♭ : bordeaux
+  [50, 90, 52],  // Mi : jaune
+  [215, 72, 54], // Fa : bleu
+  [192, 75, 42], // Fa♯ / Sol♭ : cyan
+  [28, 90, 55],  // Sol : orange
+  [245, 50, 58], // Sol♯ / La♭ : indigo
+  [275, 55, 56], // La : violet
+  [300, 45, 45], // La♯ / Si♭ : magenta
+  [325, 72, 60], // Si : rose
+];
+function chordColor(label) {
+  label = shownLabel(label); // la couleur suit le nom affiché
+  const m = label && label.match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return null;
+  const [h, sat, l] = ROOT_COLORS[PC[m[1]]];
+  const minor = m[2].startsWith("m") && !m[2].startsWith("maj");
+  const light = minor ? l - 16 : l;
+  return { bg: `hsl(${h} ${sat}% ${light}%)`, ink: light >= 50 && h >= 20 && h <= 60 ? "#1a1a1a" : "#ffffff" };
+}
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  const s = Math.floor(t % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+// ---------- Choix du fichier ----------
+function selectFile(file) {
+  if (!file) return;
+  selectedFile = file;
+  $("dropText").textContent = `Fichier : ${file.name}`;
+  $("analyzeBtn").disabled = false;
+}
+
+fileInput.addEventListener("change", () => selectFile(fileInput.files[0]));
+["dragenter", "dragover"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add("over"); })
+);
+["dragleave", "drop"].forEach((ev) =>
+  dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove("over"); })
+);
+dropzone.addEventListener("drop", (e) => selectFile(e.dataTransfer.files[0]));
+
+// ---------- Analyse ----------
+
+// Dans la page en ligne (claude.ai), les adresses « blob: » sont détournées et le lecteur
+// ne peut pas les lire : on donne alors le fichier au lecteur sous forme d'adresse « data: ».
+const IN_ARTIFACT = /claudeusercontent|claude\.ai/.test(location.hostname);
+function readAsDataURL(file) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(r.result);
+    r.onerror = () => rej(r.error);
+    r.readAsDataURL(file);
+  });
+}
+async function useDataUrl(el, file) {
+  const t = el.currentTime || 0;
+  el.dataset.fallback = "1";
+  el.src = await readAsDataURL(file);
+  el.load();
+  if (t) el.currentTime = t;
+}
+function setMediaSource(el, file) {
+  if (el.src && el.src.startsWith("blob:")) URL.revokeObjectURL(el.src);
+  delete el.dataset.fallback;
+  let url = null;
+  try { url = URL.createObjectURL(file); } catch (e) { url = null; }
+  if (!url || !url.startsWith("blob:") || IN_ARTIFACT) { useDataUrl(el, file).catch(() => {}); return; }
+  el.src = url;
+  // Si le navigateur refuse l'adresse blob, on retente automatiquement avec la méthode de secours.
+  el.addEventListener("error", function once() {
+    el.removeEventListener("error", once);
+    if (!el.dataset.fallback && selectedFile === file) useDataUrl(el, file).catch(() => {});
+  });
+}
+
+$("analyzeBtn").addEventListener("click", async () => {
+  if (!selectedFile) return;
+  $("analyzeBtn").disabled = true;
+  $("status").textContent = "Analyse en cours… (tu peux déjà lancer la lecture)";
+  // Le lecteur est prêt tout de suite : on peut écouter pendant que l'analyse tourne.
+  const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
+  audio.pause();
+  audio = isVideo ? $("video") : $("audio");
+  $("video").classList.toggle("hidden", !isVideo);
+  $("audio").classList.toggle("hidden", isVideo);
+  setMediaSource(audio, selectedFile);
+  analysis = null;
+  cells = [];
+  $("track").innerHTML = "";
+  $("nowLine").textContent = "Analyse des accords en cours…";
+  $("player").classList.remove("hidden");
+  try {
+    // L'analyse se fait dans le navigateur : rien à installer, le fichier ne quitte pas l'ordinateur.
+    const buf = await selectedFile.arrayBuffer();
+    analysis = await window.analyzeAudio(buf, $("vocab").value, (p) => {
+      $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
+    });
+    loop = { a: null, b: null };
+    if (typeof clearStems === "function") { clearStems(); lastStems = null; sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
+    undoStack = [];
+    autoChords = JSON.parse(JSON.stringify(analysis.chords));
+    const saved = loadEdits();
+    if (saved) analysis.chords = saved;
+    render();
+    updateEditButtons();
+    $("status").textContent = saved
+      ? "Analyse terminée. Tes corrections précédentes pour ce morceau ont été rechargées."
+      : "Analyse terminée. Lance la lecture : les accords défilent sous la ligne rouge.";
+  } catch (err) {
+    $("status").textContent = `Oups : l'analyse a échoué (${err.message || "fichier illisible"}). La lecture reste possible.`;
+    $("nowLine").textContent = "";
+  } finally {
+    $("analyzeBtn").disabled = false;
+  }
+});
+
+$("notation").addEventListener("change", () => { if (analysis) render(); });
+$("display").addEventListener("change", () => { if (analysis) render(); });
+$("zoom").addEventListener("change", () => { if (analysis) buildStrip(); });
+
+// ---------- Construction de la bande ----------
+// Une case par accord et par mesure : un accord qui dure 2 mesures donne 2 cases.
+function buildCells() {
+  const downbeats = analysis.downbeats || [];
+  bars = downbeats.length && downbeats[0] > 0.3 ? [0, ...downbeats] : [...downbeats];
+  if (!bars.length) bars = [0];
+  const cuts = [...bars, analysis.duration];
+  cells = [];
+  for (const c of analysis.chords) {
+    const points = [c.start, ...cuts.filter((t) => t > c.start + 0.05 && t < c.end - 0.05), c.end];
+    points.slice(0, -1).forEach((start, i) => {
+      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0, edited: c.edited });
+    });
+  }
+}
+
+function buildStrip() {
+  const secPerBeat = analysis.tempo ? 60 / analysis.tempo : 0.5;
+  pxPerSec = parseFloat($("zoom").value) / secPerBeat; // largeur d'un temps = valeur du zoom
+  const track = $("track");
+  track.innerHTML = "";
+  track.style.width = `${analysis.duration * pxPerSec}px`;
+  const frag = document.createDocumentFragment();
+  const barSet = new Set(bars.map((b) => b.toFixed(3)));
+  for (const b of analysis.beats) {
+    const t = document.createElement("div");
+    t.className = barSet.has(b.toFixed(3)) ? "tick bar" : "tick";
+    t.style.left = `${b * pxPerSec}px`;
+    frag.appendChild(t);
+  }
+  cells.forEach((cell, i) => {
+    const el = document.createElement("div");
+    el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "") + (cell.edited && !cell.repeat ? " edited" : "");
+    el.style.left = `${cell.start * pxPerSec + 2}px`;
+    el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
+    // Nom de l'accord dans la première case seulement ; les cases suivantes gardent sa couleur.
+    el.textContent = cell.repeat ? "" : formatChord(cell.label);
+    el.title = formatChord(cell.label);
+    const col = chordColor(cell.label);
+    if (col) { el.style.background = col.bg; el.style.color = col.ink; el.style.borderColor = col.bg; }
+    el.dataset.index = i;
+    cell.el = el;
+    frag.appendChild(el);
+  });
+  const zone = document.createElement("div");
+  zone.className = "loopzone hidden";
+  zone.id = "loopZone";
+  frag.appendChild(zone);
+  track.appendChild(frag);
+  activeIdx = -1;
+  updateLoopDisplay();
+  tick(true);
+}
+
+$("strip").addEventListener("dblclick", (e) => {
+  const cellEl = e.target.closest(".cell");
+  if (cellEl) openEditor(+cellEl.dataset.index);
+});
+
+// Clic sur la bande : aller à cet endroit.
+$("strip").addEventListener("click", (e) => {
+  if (!analysis) return;
+  const cellEl = e.target.closest(".cell");
+  if (cellEl) {
+    audio.currentTime = cells[cellEl.dataset.index].start;
+  } else {
+    const rect = $("strip").getBoundingClientRect();
+    const t = audio.currentTime + (e.clientX - rect.left - rect.width / 2) / pxPerSec;
+    audio.currentTime = Math.max(0, Math.min(analysis.duration, t));
+  }
+  tick(true);
+});
+
+// ---------- Lecture ----------
+function togglePlay() {
+  if (audio.paused) {
+    audio.play().catch((err) => {
+      $("status").textContent = `La lecture n'a pas pu démarrer : ${err.message}. Essaie le bouton ▶ du lecteur, ou ouvre le fichier dans Chrome ou Edge.`;
+    });
+  } else audio.pause();
+}
+["audio", "video"].forEach((id) => $(id).addEventListener("error", () => {
+  if ($(id).src && $(id).dataset.fallback) $("status").textContent = "Ce navigateur n'arrive pas à lire ce fichier. Essaie Chrome ou Edge, ou un MP3 / MP4.";
+}));
+// En cas d'erreur inattendue, on l'affiche pour pouvoir la signaler.
+window.addEventListener("error", (e) => { $("status").textContent = `Erreur : ${e.message}`; });
+window.addEventListener("unhandledrejection", (e) => { $("status").textContent = `Erreur : ${e.reason && e.reason.message || e.reason}`; });
+$("playBtn").addEventListener("click", togglePlay);
+["audio", "video"].forEach((id) => {
+  const el = $(id);
+  el.addEventListener("play", () => { $("playBtn").textContent = "❚❚ Pause"; });
+  el.addEventListener("pause", () => { $("playBtn").textContent = "▶ Lecture"; });
+  el.addEventListener("loadedmetadata", (e) => {
+    e.target.playbackRate = parseFloat($("speed").value);
+    e.target.preservesPitch = true; // ralentir sans changer la hauteur des notes
+  });
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!$("player") || $("player").classList.contains("hidden") || !$("editor").classList.contains("hidden") || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+    e.preventDefault();
+    const t = audio.currentTime;
+    const cur = Math.max(0, bars.filter((b) => b <= t + 0.05).length - 1);
+    let target;
+    if (e.code === "ArrowRight") target = bars[cur + 1];
+    else target = t - bars[cur] > 0.5 ? bars[cur] : bars[Math.max(0, cur - 1)];
+    if (target !== undefined) audio.currentTime = target;
+  }
+});
+
+$("speed").addEventListener("change", () => {
+  audio.playbackRate = parseFloat($("speed").value);
+  audio.preservesPitch = true;
+});
+
+// ---------- Boucle ----------
+$("loopA").addEventListener("click", () => { loop.a = audio.currentTime; if (loop.b !== null && loop.b <= loop.a) loop.b = null; updateLoopDisplay(); });
+$("loopB").addEventListener("click", () => { if (loop.a !== null && audio.currentTime > loop.a) loop.b = audio.currentTime; updateLoopDisplay(); });
+$("loopClear").addEventListener("click", () => { loop = { a: null, b: null }; updateLoopDisplay(); });
+
+function updateLoopDisplay() {
+  $("loopInfo").textContent = loop.a === null ? "" :
+    loop.b === null ? `Boucle à partir de ${formatTime(loop.a)}…` :
+    `Boucle : ${formatTime(loop.a)} → ${formatTime(loop.b)}`;
+  const zone = $("loopZone");
+  if (!zone) return;
+  const show = loop.a !== null;
+  zone.classList.toggle("hidden", !show);
+  if (show) {
+    const end = loop.b !== null ? loop.b : loop.a + 0.05;
+    zone.style.left = `${loop.a * pxPerSec}px`;
+    zone.style.width = `${(end - loop.a) * pxPerSec}px`;
+  }
+}
+
+// ---------- Affichage synchronisé ----------
+function render() {
+  const key = analysis.key;
+  const mode = key.mode === "major" ? "majeur" : "mineur";
+  $("keyInfo").textContent = `${formatNote(key.root)} ${mode}`;
+  $("relInfo").textContent = isRelative()
+    ? `Affichage comme en ${formatNote(key.mode === "major" ? "C" : "A")} ${mode} : tout est décalé pour que ${formatNote(key.root)} devienne ${formatNote(key.mode === "major" ? "C" : "A")}.`
+    : "";
+  $("tempoInfo").textContent = analysis.tempo ? `${Math.round(analysis.tempo)} BPM` : "non détecté";
+  $("mainChords").textContent = analysis.main_chords.slice(0, 6).map(formatChord).join(", ") || "–";
+  buildCells();
+  buildStrip();
+}
+
+function tick(force = false) {
+  if (!analysis || !cells.length) return;
+  let t = audio.currentTime;
+  if (loop.a !== null && loop.b !== null && t >= loop.b) { audio.currentTime = loop.a; t = loop.a; }
+
+  const stripW = $("strip").clientWidth;
+  $("track").style.transform = `translateX(${stripW / 2 - t * pxPerSec}px)`;
+
+  let idx = cells.findIndex((c) => t >= c.start && t < c.end);
+  if (idx < 0 && t >= cells[cells.length - 1].end) idx = cells.length - 1;
+  if (idx !== activeIdx || force) {
+    cells.forEach((c, i) => {
+      c.el.classList.toggle("active", i === idx);
+      c.el.classList.toggle("past", i < idx);
+    });
+    activeIdx = idx;
+  }
+
+  // Ligne d'aide : accord actuel, ses notes, et le prochain changement.
+  const cur = idx >= 0 ? cells[idx] : null;
+  let next = null;
+  for (let j = idx + 1; j < cells.length; j++) {
+    if (cells[j].label !== "N" && (!cur || cells[j].label !== cur.label)) { next = cells[j]; break; }
+  }
+  let html = "";
+  if (cur && cur.label !== "N") {
+    html += `Accord : <strong style="color:${chordColor(cur.label).bg}">${formatChord(cur.label)}</strong> (${formatChordNotes(cur.notes)})`;
+  }
+  if (next) {
+    const beatsLeft = analysis.beats.filter((b) => b > t && b < next.start - 0.05).length + 1;
+    html += `${html ? "  ·  " : ""}Prochain : <em style="color:${chordColor(next.label).bg}">${formatChord(next.label)}</em> dans ${beatsLeft} temps`;
+  }
+  if ($("nowLine").innerHTML !== html) $("nowLine").innerHTML = html;
+}
+
+function frame() { tick(); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+window.addEventListener("resize", () => tick(true));
+
+// ---------- Correction manuelle d'un accord ----------
+const QUAL_LIST = [["", "Majeur"], ["m", "Mineur"], ["7", "7"], ["maj7", "maj7"], ["m7", "m7"]];
+const INTERVALS = { "": [0, 4, 7], m: [0, 3, 7], "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10] };
+const SHARP_N = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLAT_N = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+let undoStack = [];
+let autoChords = null;
+let editIdx = -1;
+let pick = { root: 0, q: "" }; // racine telle qu'affichée (réelle ou « comme en Do »)
+
+function spelling() {
+  const k = analysis.key;
+  const flatKeys = k.mode === "major" ? ["F", "Bb", "Eb", "Ab", "Db", "Gb"] : ["D", "G", "C", "F", "Bb", "Eb"];
+  return flatKeys.includes(k.root) ? FLAT_N : SHARP_N;
+}
+function storageKey() { return selectedFile ? `accords:${selectedFile.name}:${selectedFile.size}` : null; }
+function loadEdits() {
+  try { const v = localStorage.getItem(storageKey()); return v ? JSON.parse(v) : null; } catch (e) { return null; }
+}
+function saveEdits() {
+  try { localStorage.setItem(storageKey(), JSON.stringify(analysis.chords)); } catch (e) { /* stockage indisponible */ }
+}
+function clearEdits() {
+  try { localStorage.removeItem(storageKey()); } catch (e) { /* rien */ }
+}
+function updateEditButtons() {
+  $("undoEdit").disabled = !undoStack.length;
+  $("resetEdits").classList.toggle("hidden", !analysis.chords.some((c) => c.edited));
+  // Page d'entraînement : les fiches partent directement à Claude (base de données de la page).
+const TRAINING_PAGE = !!window.PAGE_ENTRAINEMENT;
+if (IN_ARTIFACT) $("trainDownload").classList.add("hidden"); // la page en ligne bloque les téléchargements
+let trainDb = null;
+if (TRAINING_PAGE) {
+  $("trainMode").checked = true;
+  $("trainMode").closest("label").classList.add("hidden");
+  $("trainSend").classList.remove("hidden");
+  $("trainSendBox").classList.remove("hidden");
+  $("trainCopy").textContent = "Copier la fiche";
+  const li = $("trainBox").querySelectorAll("li")[2];
+  if (li) li.textContent = "Clique « Envoyer à Claude » : la fiche m'arrive directement. Si je n'ai pas encore le fichier du morceau, envoie-le-moi aussi dans la discussion.";
+  (async () => {
+    try { trainDb = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { trainDb = null; }
+    if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible ici : utilise « Copier la fiche » puis colle-la dans la discussion."; return; }
+    listSent();
+  })();
+}
+async function listSent() {
+  if (!trainDb) return;
+  try {
+    const snap = await trainDb.collection("fiches").orderBy("envoyeLe", "desc").limit(50).get();
+    const box = $("trainSent");
+    box.textContent = "";
+    if (!snap.docs.length) return;
+    const title = document.createElement("p");
+    title.textContent = `Fiches déjà envoyées (${snap.docs.length}) :`;
+    const ul = document.createElement("ul");
+    snap.docs.forEach((d) => {
+      const f = d.data();
+      const li = document.createElement("li");
+      const n = (f.juste || []).filter((c) => c.corrige).length;
+      li.textContent = `${f.morceau} : ${n} correction${n > 1 ? "s" : ""}${f.verifie ? ", vérifié en entier" : ""} (${new Date(f.envoyeLe).toLocaleString("fr-FR")})`;
+      ul.appendChild(li);
+    });
+    box.append(title, ul);
+  } catch (e) { /* liste indisponible */ }
+}
+$("trainSend").addEventListener("click", async () => {
+  if (!analysis) { $("trainStatus").textContent = "Analyse d'abord un morceau."; return; }
+  if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible : utilise « Copier la fiche »."; return; }
+  $("trainSend").disabled = true;
+  try {
+    const fiche = JSON.parse(trainingSheet());
+    fiche.note = $("trainNote").value.trim();
+    fiche.envoyeLe = new Date().toISOString();
+    const id = (fiche.morceau || "morceau").replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60) + "-" + (selectedFile ? selectedFile.size : 0);
+    await trainDb.doc("fiches/" + id).set(fiche);
+    $("trainStatus").textContent = "Fiche envoyée à Claude. Si tu corriges encore ce morceau, renvoie-la : elle remplacera l'ancienne.";
+    listSent();
+  } catch (e) {
+    $("trainStatus").textContent = `L'envoi a échoué (${e.message || e}). Utilise « Copier la fiche » et colle-la dans la discussion.`;
+  } finally {
+    $("trainSend").disabled = false;
+  }
+});
+updateTraining();
+}
+
+// ---------- Mode entraînement ----------
+// Tu corriges les accords faux, puis tu m'envoies la « fiche » : les accords trouvés par le logiciel
+// et les accords justes. Ces fiches servent de référence pour régler la détection.
+function trainKey() { return storageKey() ? storageKey() + ":verifie" : null; }
+function updateTraining() {
+  const on = $("trainMode").checked;
+  $("trainBox").classList.toggle("hidden", !on);
+  if (!on || !analysis) { $("trainCount").textContent = on ? "Analyse d'abord un morceau." : ""; return; }
+  const n = analysis.chords.filter((c) => c.edited).length;
+  $("trainCount").textContent = `${n} accord${n > 1 ? "s" : ""} corrigé${n > 1 ? "s" : ""} sur ${analysis.chords.length} dans ce morceau.`;
+  try { $("trainVerified").checked = localStorage.getItem(trainKey()) === "1"; } catch (e) { /* rien */ }
+}
+function trainingSheet() {
+  const r = (x) => Math.round(x * 100) / 100;
+  const simple = (list) => list.map((c) => ({ debut: r(c.start), fin: r(c.end), accord: c.label, corrige: !!c.edited }));
+  return JSON.stringify({
+    fiche: "detecteur-accords/entrainement", version: 1,
+    morceau: selectedFile ? selectedFile.name : "", taille: selectedFile ? selectedFile.size : 0,
+    duree: r(analysis.duration), tempo: Math.round(analysis.tempo),
+    tonalite: `${analysis.key.root} ${analysis.key.mode}`, vocabulaire: analysis.vocab,
+    verifie: $("trainVerified").checked,
+    detection: simple(autoChords || []),
+    juste: simple(analysis.chords),
+  });
+}
+try { $("trainMode").checked = localStorage.getItem("accords:modeEntrainement") === "1"; } catch (e) { /* rien */ }
+$("trainMode").addEventListener("change", () => {
+  try { localStorage.setItem("accords:modeEntrainement", $("trainMode").checked ? "1" : "0"); } catch (e) { /* rien */ }
+  updateTraining();
+});
+$("trainVerified").addEventListener("change", () => {
+  try { localStorage.setItem(trainKey(), $("trainVerified").checked ? "1" : "0"); } catch (e) { /* rien */ }
+});
+$("trainCopy").addEventListener("click", async () => {
+  if (!analysis) return;
+  const text = trainingSheet();
+  try {
+    await navigator.clipboard.writeText(text);
+    $("trainStatus").textContent = "Fiche copiée. Colle-la dans la discussion (Ctrl+V) et envoie-la-moi.";
+  } catch (e) {
+    $("trainStatus").textContent = "La copie automatique est bloquée : utilise « Télécharger la fiche », puis envoie-moi le fichier.";
+  }
+});
+$("trainDownload").addEventListener("click", () => {
+  if (!analysis) return;
+  const name = (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : "morceau") + " - fiche entrainement.json";
+  const a = document.createElement("a");
+  a.href = "data:application/json;charset=utf-8," + encodeURIComponent(trainingSheet());
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  $("trainStatus").textContent = IN_ARTIFACT
+    ? "Dans la page en ligne, le téléchargement peut être bloqué : utilise plutôt « Copier la fiche »."
+    : `Fiche enregistrée dans tes Téléchargements (« ${name} »). Envoie-la-moi dans la discussion.`;
+});
+updateTraining();
+
+function openEditor(i) {
+  editIdx = i;
+  const cell = cells[i];
+  const m = cell.label.match(/^([A-G][#b]?)(.*)$/);
+  pick = m ? { root: PC[shownNote(m[1])], q: m[2] } : { root: 0, q: "" };
+  $("editorTitle").textContent = `Corriger l'accord à ${formatTime(cell.start)} (actuellement ${formatChord(cell.label)})`;
+  drawEditor();
+  $("editor").classList.remove("hidden");
+}
+function closeEditor() { $("editor").classList.add("hidden"); }
+
+function pickedLabel() {
+  if (pick.root === null) return "N";
+  const realPc = isRelative() ? (pick.root + keyShift()) % 12 : pick.root;
+  return spelling()[realPc] + pick.q;
+}
+
+function drawEditor() {
+  const names = isRelative() ? REL_NAMES : spelling();
+  $("rootBtns").innerHTML = names.map((n, pc) => {
+    const col = chordColor(isRelative() ? spelling()[(pc + keyShift()) % 12] : n);
+    return `<button data-pc="${pc}" class="${pick.root === pc ? "sel" : ""}" style="background:${col.bg};color:${col.ink};border-color:${col.bg}">${formatNote(n)}</button>`;
+  }).join("") + `<button data-pc="none" class="${pick.root === null ? "sel" : ""}">Pas d'accord</button>`;
+  $("qualBtns").innerHTML = QUAL_LIST.map(([q, txt]) => `<button data-q="${q}" class="${pick.q === q ? "sel" : ""}">${txt}</button>`).join("");
+  const label = pickedLabel();
+  $("editorPreview").textContent = label === "N" ? "Pas d'accord" : `${formatChord(label)} : ${formatChordNotes(notesFor(label))}`;
+}
+function notesFor(label) {
+  const m = label.match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return [];
+  const names = spelling();
+  return INTERVALS[m[2]].map((i) => names[(PC[m[1]] + i) % 12]);
+}
+
+$("rootBtns").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  pick.root = b.dataset.pc === "none" ? null : +b.dataset.pc;
+  drawEditor();
+});
+$("qualBtns").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  pick.q = b.dataset.q;
+  if (pick.root === null) pick.root = 0;
+  drawEditor();
+});
+
+// Remplace l'accord sur [a, b) puis regroupe les accords identiques voisins.
+function setChord(a, b, label) {
+  undoStack.push(JSON.stringify(analysis.chords));
+  const out = [];
+  for (const c of analysis.chords) {
+    if (c.end <= a || c.start >= b) { out.push(c); continue; }
+    if (c.start < a) out.push({ ...c, end: a });
+    if (c.end > b) out.push({ ...c, start: b });
+  }
+  out.push({ start: a, end: b, label, notes: label === "N" ? [] : notesFor(label), edited: true });
+  out.sort((x, y) => x.start - y.start);
+  const merged = [];
+  for (const c of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.label === c.label && Math.abs(last.end - c.start) < 0.01) {
+      last.end = c.end; last.edited = last.edited || c.edited;
+    } else merged.push({ ...c });
+  }
+  analysis.chords = merged;
+  saveEdits();
+  render();
+  updateEditButtons();
+}
+
+$("applyCell").addEventListener("click", () => {
+  const c = cells[editIdx];
+  setChord(c.start, c.end, pickedLabel());
+  closeEditor();
+});
+$("applyBlock").addEventListener("click", () => {
+  const c = cells[editIdx];
+  const block = analysis.chords.find((x) => c.start >= x.start - 0.01 && c.start < x.end);
+  setChord(block ? block.start : c.start, block ? block.end : c.end, pickedLabel());
+  closeEditor();
+});
+$("cancelEdit").addEventListener("click", closeEditor);
+$("editor").addEventListener("click", (e) => { if (e.target.id === "editor") closeEditor(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeEditor(); });
+
+$("editCurrent").addEventListener("click", () => {
+  if (!analysis) return;
+  const t = audio.currentTime;
+  const i = cells.findIndex((c) => t >= c.start && t < c.end);
+  if (i >= 0) openEditor(i);
+});
+$("undoEdit").addEventListener("click", () => {
+  if (!undoStack.length) return;
+  analysis.chords = JSON.parse(undoStack.pop());
+  saveEdits();
+  render();
+  updateEditButtons();
+});
+$("resetEdits").addEventListener("click", () => {
+  if (!autoChords) return;
+  undoStack.push(JSON.stringify(analysis.chords));
+  analysis.chords = JSON.parse(JSON.stringify(autoChords));
+  clearEdits();
+  render();
+  updateEditButtons();
+});
+
+// ---------- Pistes séparées (Demucs) ----------
+// Logiciel Windows : la séparation passe par son serveur local (plus rapide, chœurs séparés de la voix lead).
+// Navigateur seul : la séparation tourne dans la page (separator.js).
+let stemEls = [];       // { key, label, el, mute, solo, vol }
+let useStems = false;
+let sepJob = null;
+let serverMode = false;
+let lastStems = null;
+
+(async () => {
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/health");
+      if (r.ok && (await r.json()).separation) serverMode = true;
+    } catch (e) { /* pas de serveur : version navigateur */ }
+  }
+  if (!serverMode && IN_ARTIFACT) {
+    $("sepHint").textContent = "La séparation des pistes ne fonctionne pas dans cette page en ligne (elle doit télécharger le modèle Demucs, ce que la page en ligne interdit). Utilise le fichier detecteur-accords.html téléchargé et ouvert par double-clic dans Chrome ou Edge, ou le logiciel Windows : la séparation y fonctionne.";
+    $("separateBtn").classList.add("hidden");
+  } else if (!serverMode) {
+    $("sepHint").textContent = "Sépare le morceau en basse, batterie, clavier, guitare, voix et autres, puis recalcule les accords à partir de la basse isolée et des instruments sans batterie ni voix. Le premier usage télécharge le modèle (~136 Mo, une seule fois). Compte quelques minutes pour une chanson : laisse la page ouverte.";
+  }
+})();
+
+$("separateBtn").addEventListener("click", async () => {
+  if (!selectedFile) return;
+  $("separateBtn").disabled = true;
+  $("sepProgress").classList.remove("hidden");
+  $("sepBar").style.width = "0%";
+  clearStems();
+  if (!serverMode) {
+    try {
+      const stems = await window.browserSeparator.separate(selectedFile, (msg, p) => {
+        $("sepStatus").textContent = msg;
+        $("sepBar").style.width = `${Math.round(p * 100)}%`;
+      });
+      $("sepBar").style.width = "100%";
+      buildMixer(stems);
+    } catch (err) {
+      const blocked = /fetch|network|import|load|démarrer|CSP|Content Security/i.test(err.message);
+      $("sepStatus").textContent = blocked
+        ? `Oups : le modèle n'a pas pu être chargé (${err.message}). Vérifie ta connexion internet. Si tu utilises la page en ligne, télécharge plutôt le fichier detecteur-accords.html et ouvre-le par double-clic : la séparation y fonctionne.`
+        : `Oups : ${err.message}`;
+    }
+    $("separateBtn").disabled = false;
+    return;
+  }
+  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
+  try {
+    const form = new FormData();
+    form.append("file", selectedFile);
+    const r = await fetch("/api/separate", { method: "POST", body: form });
+    const job = await r.json();
+    if (!r.ok) throw new Error(job.detail || "erreur");
+    sepJob = job.id;
+    pollSeparation(job.id);
+  } catch (err) {
+    $("sepStatus").textContent = `Oups : ${err.message}`;
+    $("separateBtn").disabled = false;
+  }
+});
+
+async function pollSeparation(id) {
+  if (id !== sepJob) return;
+  try {
+    const job = await (await fetch(`/api/separate/${id}`)).json();
+    $("sepBar").style.width = `${Math.round(job.progress * 100)}%`;
+    $("sepStatus").textContent = job.status === "erreur" ? `Oups : ${job.message} ${job.error}` : `${job.message} ${Math.round(job.progress * 100)} %`;
+    if (job.status === "terminé") { buildMixer(job.stems); $("separateBtn").disabled = false; return; }
+    if (job.status === "erreur") { $("separateBtn").disabled = false; return; }
+  } catch (e) { /* on réessaie */ }
+  setTimeout(() => pollSeparation(id), 1500);
+}
+
+function clearStems() {
+  stemEls.forEach((s) => { s.el.pause(); s.el.src = ""; });
+  stemEls = [];
+  useStems = false;
+  $("mixer").innerHTML = "";
+  audio.muted = false;
+}
+
+const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", vocals: "#e985c9", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
+
+function buildMixer(stems) {
+  clearStems();
+  lastStems = stems;
+  $("sepStatus").textContent = "Pistes prêtes. Coupe ou isole un instrument pendant la lecture.";
+  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec les pistes séparées</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
+    stems.map((st) => `<div class="track-row" data-key="${st.key}">
+      <span class="name" style="color:${STEM_COLORS[st.key] || "#fff"}">${st.label}</span>
+      <button class="solo" title="Écouter seulement cette piste">Solo</button>
+      <button class="mute" title="Couper cette piste">Muet</button>
+      <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume ${st.label}">
+      <a href="${st.url}" download="${st.name || ""}">Télécharger</a>
+    </div>`).join("");
+  stemEls = stems.map((st) => {
+    const el = new Audio(st.url);
+    el.preload = "auto";
+    el.preservesPitch = true;
+    return { key: st.key, label: st.label, el, mute: false, solo: false, vol: 1 };
+  });
+  const bassStem = stems.find((st) => st.key === "bass");
+  $("reanalyzeBass").disabled = !bassStem;
+  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithStems());
+  $("useStems").addEventListener("change", (e) => { useStems = e.target.checked; applyMix(); syncStems(true); });
+  $("mixer").querySelectorAll(".track-row").forEach((row) => {
+    const st = stemEls.find((s) => s.key === row.dataset.key);
+    row.querySelector(".solo").addEventListener("click", (e) => { st.solo = !st.solo; e.target.classList.toggle("on", st.solo); applyMix(); });
+    row.querySelector(".mute").addEventListener("click", (e) => { st.mute = !st.mute; e.target.classList.toggle("on", st.mute); applyMix(); });
+    row.querySelector("input").addEventListener("input", (e) => { st.vol = +e.target.value; applyMix(); });
+  });
+  useStems = true;
+  applyMix();
+  syncStems(true);
+  // Les accords sont recalculés tout de suite, sauf si tu as fait des corrections à la main.
+  if (bassStem && analysis && !analysis.chords.some((c) => c.edited)) reanalyzeWithStems();
+}
+
+function applyMix() {
+  const anySolo = stemEls.some((s) => s.solo);
+  audio.muted = useStems && stemEls.length > 0;
+  stemEls.forEach((s) => {
+    const audible = useStems && !s.mute && (!anySolo || s.solo);
+    s.el.volume = audible ? s.vol : 0;
+  });
+}
+
+// Les pistes suivent la lecture principale (lecture, pause, position, vitesse).
+function syncStems(force = false) {
+  if (!stemEls.length) return;
+  for (const s of stemEls) {
+    s.el.playbackRate = audio.playbackRate;
+    if (!useStems) { if (!s.el.paused) s.el.pause(); continue; }
+    if (force || Math.abs(s.el.currentTime - audio.currentTime) > 0.08) {
+      try { s.el.currentTime = audio.currentTime; } catch (e) { /* pas encore chargée */ }
+    }
+    if (audio.paused && !s.el.paused) s.el.pause();
+    if (!audio.paused && s.el.paused) s.el.play().catch(() => {});
+  }
+}
+["audio", "video"].forEach((id) => {
+  ["play", "pause", "seeked", "ratechange"].forEach((ev) => $(id).addEventListener(ev, () => syncStems(ev !== "ratechange")));
+});
+setInterval(() => syncStems(false), 500);
+
+// Mélange mono de plusieurs pistes, au format attendu par l'analyse.
+async function mixStemsMono(urls) {
+  const SR = window.ANALYSIS_SR || 22050;
+  let out = null;
+  for (const url of urls) {
+    const data = await (await fetch(url)).arrayBuffer();
+    const ctx = new OfflineAudioContext(1, 1, SR);
+    const buf = await ctx.decodeAudioData(data);
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * SR), SR);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    const y = (await off.startRendering()).getChannelData(0);
+    if (!out) out = new Float32Array(y.length);
+    for (let i = 0; i < Math.min(out.length, y.length); i++) out[i] += y[i];
+  }
+  return out;
+}
+
+// Accords recalculés avec les pistes séparées : la fondamentale vient de la basse isolée,
+// les notes de l'accord viennent des instruments seuls (clavier, guitare, autres), sans batterie ni voix.
+async function reanalyzeWithStems() {
+  const stems = lastStems || [];
+  const bass = stems.find((st) => st.key === "bass");
+  const harm = stems.filter((st) => ["piano", "guitar", "other"].includes(st.key));
+  if (!bass) return;
+  if (analysis && analysis.chords.some((c) => c.edited) &&
+      !document.getElementById("reanalyzeBass").dataset.confirmed) {
+    $("sepStatus").textContent = "Attention : tes corrections manuelles seront remplacées. Clique à nouveau pour confirmer.";
+    document.getElementById("reanalyzeBass").dataset.confirmed = "1";
+    return;
+  }
+  $("reanalyzeBass").disabled = true;
+  try {
+    $("sepStatus").textContent = "Recalcul des accords avec les pistes séparées…";
+    const [mix, bassBuf, harmSig] = await Promise.all([
+      selectedFile.arrayBuffer(),
+      fetch(bass.url).then((r) => r.arrayBuffer()),
+      harm.length ? mixStemsMono(harm.map((h) => h.url)) : Promise.resolve(null),
+    ]);
+    analysis = await window.analyzeAudio(mix, $("vocab").value, (p) => {
+      $("sepStatus").textContent = `Recalcul des accords avec les pistes séparées… ${Math.round(p * 100)} %`;
+    }, bassBuf, harmSig);
+    autoChords = JSON.parse(JSON.stringify(analysis.chords));
+    undoStack = [];
+    saveEdits();
+    render();
+    updateEditButtons();
+    $("sepStatus").textContent = "Accords recalculés à partir des pistes séparées (basse isolée + instruments sans batterie ni voix). Coupe ou isole un instrument pendant la lecture.";
+  } catch (err) {
+    $("sepStatus").textContent = `Oups : ${err.message}`;
+  } finally {
+    $("reanalyzeBass").disabled = false;
+  }
+}
+</script>
+</body>
+</html>

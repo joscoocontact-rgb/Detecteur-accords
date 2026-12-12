@@ -131,6 +131,13 @@ video { margin-top: 12px; }
 .trainbox.hidden { display: none; }
 .trainbox ol { padding-left: 20px; margin: 6px 0; line-height: 1.5; }
 .trainbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+#trainSendBox { margin-top: 10px; }
+#trainSendBox.hidden, #trainSend.hidden { display: none; }
+#trainNote { width: 100%; margin-top: 4px; background: #1b1e26; color: var(--text); border: 1px solid #3a3f4b; border-radius: 8px; padding: 8px; font: inherit; font-size: 16px; }
+#trainSend { background: var(--accent); color: #1a1a1a; font-weight: 700; border: none; }
+#trainSent ul { margin: 6px 0 0; padding-left: 20px; }
+.trainswitch.hidden { display: none; }
+#trainDownload.hidden { display: none; }
 </style>
 </head>
 <body>
@@ -200,11 +207,17 @@ video { margin-top: 12px; }
         </ol>
         <p id="trainCount" class="hint"></p>
         <label><input type="checkbox" id="trainVerified"> Morceau entièrement vérifié (tous les accords sont justes)</label>
+        <div id="trainSendBox" class="hidden">
+          <label for="trainNote">Un commentaire pour Claude (facultatif) :</label>
+          <textarea id="trainNote" rows="2" placeholder="Ex. : le refrain est en Fa, la basse joue souvent la quinte…"></textarea>
+        </div>
         <div class="trainbtns">
+          <button id="trainSend" class="primary hidden">Envoyer à Claude</button>
           <button id="trainCopy" class="primary">Copier la fiche d'entraînement</button>
           <button id="trainDownload">Télécharger la fiche</button>
         </div>
         <p id="trainStatus" class="hint"></p>
+        <div id="trainSent" class="hint"></div>
       </div>
 
       <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">
@@ -1400,7 +1413,63 @@ function clearEdits() {
 function updateEditButtons() {
   $("undoEdit").disabled = !undoStack.length;
   $("resetEdits").classList.toggle("hidden", !analysis.chords.some((c) => c.edited));
-  updateTraining();
+  // Page d'entraînement : les fiches partent directement à Claude (base de données de la page).
+const TRAINING_PAGE = !!window.PAGE_ENTRAINEMENT;
+if (IN_ARTIFACT) $("trainDownload").classList.add("hidden"); // la page en ligne bloque les téléchargements
+let trainDb = null;
+if (TRAINING_PAGE) {
+  $("trainMode").checked = true;
+  $("trainMode").closest("label").classList.add("hidden");
+  $("trainSend").classList.remove("hidden");
+  $("trainSendBox").classList.remove("hidden");
+  $("trainCopy").textContent = "Copier la fiche";
+  const li = $("trainBox").querySelectorAll("li")[2];
+  if (li) li.textContent = "Clique « Envoyer à Claude » : la fiche m'arrive directement. Si je n'ai pas encore le fichier du morceau, envoie-le-moi aussi dans la discussion.";
+  (async () => {
+    try { trainDb = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { trainDb = null; }
+    if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible ici : utilise « Copier la fiche » puis colle-la dans la discussion."; return; }
+    listSent();
+  })();
+}
+async function listSent() {
+  if (!trainDb) return;
+  try {
+    const snap = await trainDb.collection("fiches").orderBy("envoyeLe", "desc").limit(50).get();
+    const box = $("trainSent");
+    box.textContent = "";
+    if (!snap.docs.length) return;
+    const title = document.createElement("p");
+    title.textContent = `Fiches déjà envoyées (${snap.docs.length}) :`;
+    const ul = document.createElement("ul");
+    snap.docs.forEach((d) => {
+      const f = d.data();
+      const li = document.createElement("li");
+      const n = (f.juste || []).filter((c) => c.corrige).length;
+      li.textContent = `${f.morceau} : ${n} correction${n > 1 ? "s" : ""}${f.verifie ? ", vérifié en entier" : ""} (${new Date(f.envoyeLe).toLocaleString("fr-FR")})`;
+      ul.appendChild(li);
+    });
+    box.append(title, ul);
+  } catch (e) { /* liste indisponible */ }
+}
+$("trainSend").addEventListener("click", async () => {
+  if (!analysis) { $("trainStatus").textContent = "Analyse d'abord un morceau."; return; }
+  if (!trainDb) { $("trainStatus").textContent = "Envoi direct indisponible : utilise « Copier la fiche »."; return; }
+  $("trainSend").disabled = true;
+  try {
+    const fiche = JSON.parse(trainingSheet());
+    fiche.note = $("trainNote").value.trim();
+    fiche.envoyeLe = new Date().toISOString();
+    const id = (fiche.morceau || "morceau").replace(/[^A-Za-z0-9]+/g, "-").slice(0, 60) + "-" + (selectedFile ? selectedFile.size : 0);
+    await trainDb.doc("fiches/" + id).set(fiche);
+    $("trainStatus").textContent = "Fiche envoyée à Claude. Si tu corriges encore ce morceau, renvoie-la : elle remplacera l'ancienne.";
+    listSent();
+  } catch (e) {
+    $("trainStatus").textContent = `L'envoi a échoué (${e.message || e}). Utilise « Copier la fiche » et colle-la dans la discussion.`;
+  } finally {
+    $("trainSend").disabled = false;
+  }
+});
+updateTraining();
 }
 
 // ---------- Mode entraînement ----------

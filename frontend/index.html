@@ -75,11 +75,17 @@
         </ol>
         <p id="trainCount" class="hint"></p>
         <label><input type="checkbox" id="trainVerified"> Morceau entièrement vérifié (tous les accords sont justes)</label>
+        <div id="trainSendBox" class="hidden">
+          <label for="trainNote">Un commentaire pour Claude (facultatif) :</label>
+          <textarea id="trainNote" rows="2" placeholder="Ex. : le refrain est en Fa, la basse joue souvent la quinte…"></textarea>
+        </div>
         <div class="trainbtns">
+          <button id="trainSend" class="primary hidden">Envoyer à Claude</button>
           <button id="trainCopy" class="primary">Copier la fiche d'entraînement</button>
           <button id="trainDownload">Télécharger la fiche</button>
         </div>
         <p id="trainStatus" class="hint"></p>
+        <div id="trainSent" class="hint"></div>
       </div>
 
       <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">

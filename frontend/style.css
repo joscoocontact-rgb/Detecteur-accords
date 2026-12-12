@@ -122,3 +122,10 @@ video { margin-top: 12px; }
 .trainbox.hidden { display: none; }
 .trainbox ol { padding-left: 20px; margin: 6px 0; line-height: 1.5; }
 .trainbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+#trainSendBox { margin-top: 10px; }
+#trainSendBox.hidden, #trainSend.hidden { display: none; }
+#trainNote { width: 100%; margin-top: 4px; background: #1b1e26; color: var(--text); border: 1px solid #3a3f4b; border-radius: 8px; padding: 8px; font: inherit; font-size: 16px; }
+#trainSend { background: var(--accent); color: #1a1a1a; font-weight: 700; border: none; }
+#trainSent ul { margin: 6px 0 0; padding-left: 20px; }
+.trainswitch.hidden { display: none; }
+#trainDownload.hidden { display: none; }
