@@ -106,9 +106,9 @@
         <button id="loopClear">Sans boucle</button>
         <span id="loopInfo"></span>
       </div>
-      <div id="stemsBox" class="stems hidden">
+      <div id="stemsBox" class="stems">
         <h2>Pistes séparées</h2>
-        <p class="hint">Sépare le morceau en basse, batterie, clavier, guitare, voix lead, chœurs et autres. Compte 2 à 5 minutes pour une chanson (le premier usage télécharge aussi les modèles, ~200 Mo).</p>
+        <p id="sepHint" class="hint">Sépare le morceau en basse, batterie, clavier, guitare, voix lead, chœurs et autres. Compte 2 à 5 minutes pour une chanson (le premier usage télécharge aussi les modèles, ~200 Mo).</p>
         <button id="separateBtn" class="primary">Séparer les pistes</button>
         <div id="sepProgress" class="sepprogress hidden"><div id="sepBar"></div></div>
         <p id="sepStatus" class="hint"></p>
@@ -120,6 +120,7 @@
   </main>
 
   <script src="analyzer.js"></script>
+  <script src="separator.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

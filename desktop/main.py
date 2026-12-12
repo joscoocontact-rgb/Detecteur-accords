@@ -90,10 +90,12 @@ def selftest(full: bool) -> int:
             )
             w.writeframes(frames)
         job = client.post("/api/separate", files={"file": ("test.wav", buf.getvalue(), "audio/wav")}).json()
-        for _ in range(1800):
+        for _ in range(1200):
             info = client.get(f"/api/separate/{job['id']}").json()
             if info["status"] in ("terminé", "erreur"):
                 break
+            if _ % 30 == 0:
+                print(f"[{_} s] {info.get('message')} {info.get('progress')}", flush=True)
             time.sleep(1)
         print(info)
         assert info["status"] == "terminé", info
@@ -135,4 +137,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Indispensable dans un .exe PyInstaller : sinon chaque sous-processus de calcul
+    # relance le logiciel entier au lieu de faire son travail (blocage).
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     sys.exit(main())

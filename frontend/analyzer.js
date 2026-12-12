@@ -26,6 +26,7 @@
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
   async function decode(arrayBuffer) {
+    if (arrayBuffer instanceof Float32Array) return arrayBuffer; // signal déjà prêt (mono, SR)
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
     let buf;
@@ -347,13 +348,20 @@
   }
 
   // bassBuffer (facultatif) : piste de basse isolée par la séparation des pistes.
-  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null) {
+  // harmBuffer (facultatif) : instruments harmoniques seuls (sans batterie ni voix) ;
+  // les notes des accords sont alors lues dessus, le tempo reste calculé sur le morceau complet.
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null, harmBuffer = null) {
     onProgress && onProgress(0.02);
     const y = await decode(arrayBuffer);
     const duration = y.length / SR;
     if (duration < 1) throw new Error("Le morceau est trop court (moins d'une seconde).");
     onProgress && onProgress(0.1);
-    const { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
+    let { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
+    if (harmBuffer) {
+      const h = await decode(harmBuffer);
+      const hf = await features(h.length >= y.length ? h.subarray(0, y.length) : (() => { const z = new Float32Array(y.length); z.set(h); return z; })());
+      chroma = hf.chroma;
+    }
     onProgress && onProgress(0.72);
     await tick();
     const bassSignal = bassBuffer ? await decode(bassBuffer) : y;
@@ -554,4 +562,5 @@
   }
 
   window.analyzeAudio = analyzeAudio;
+  window.ANALYSIS_SR = SR;
 })();

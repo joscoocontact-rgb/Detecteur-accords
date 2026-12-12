@@ -225,9 +225,9 @@ video { margin-top: 12px; }
         <button id="loopClear">Sans boucle</button>
         <span id="loopInfo"></span>
       </div>
-      <div id="stemsBox" class="stems hidden">
+      <div id="stemsBox" class="stems">
         <h2>Pistes séparées</h2>
-        <p class="hint">Sépare le morceau en basse, batterie, clavier, guitare, voix lead, chœurs et autres. Compte 2 à 5 minutes pour une chanson (le premier usage télécharge aussi les modèles, ~200 Mo).</p>
+        <p id="sepHint" class="hint">Sépare le morceau en basse, batterie, clavier, guitare, voix lead, chœurs et autres. Compte 2 à 5 minutes pour une chanson (le premier usage télécharge aussi les modèles, ~200 Mo).</p>
         <button id="separateBtn" class="primary">Séparer les pistes</button>
         <div id="sepProgress" class="sepprogress hidden"><div id="sepBar"></div></div>
         <p id="sepStatus" class="hint"></p>
@@ -267,6 +267,7 @@ video { margin-top: 12px; }
   const tick = () => new Promise((r) => setTimeout(r, 0));
 
   async function decode(arrayBuffer) {
+    if (arrayBuffer instanceof Float32Array) return arrayBuffer; // signal déjà prêt (mono, SR)
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
     let buf;
@@ -588,13 +589,20 @@ video { margin-top: 12px; }
   }
 
   // bassBuffer (facultatif) : piste de basse isolée par la séparation des pistes.
-  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null) {
+  // harmBuffer (facultatif) : instruments harmoniques seuls (sans batterie ni voix) ;
+  // les notes des accords sont alors lues dessus, le tempo reste calculé sur le morceau complet.
+  async function analyzeAudio(arrayBuffer, vocab = "simple", onProgress, bassBuffer = null, harmBuffer = null) {
     onProgress && onProgress(0.02);
     const y = await decode(arrayBuffer);
     const duration = y.length / SR;
     if (duration < 1) throw new Error("Le morceau est trop court (moins d'une seconde).");
     onProgress && onProgress(0.1);
-    const { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
+    let { chroma, chromaLin, onset, rms, nFrames } = await features(y, onProgress);
+    if (harmBuffer) {
+      const h = await decode(harmBuffer);
+      const hf = await features(h.length >= y.length ? h.subarray(0, y.length) : (() => { const z = new Float32Array(y.length); z.set(h); return z; })());
+      chroma = hf.chroma;
+    }
     onProgress && onProgress(0.72);
     await tick();
     const bassSignal = bassBuffer ? await decode(bassBuffer) : y;
@@ -795,6 +803,183 @@ video { margin-top: 12px; }
   }
 
   window.analyzeAudio = analyzeAudio;
+  window.ANALYSIS_SR = SR;
+})();
+</script>
+  <script>
+// Séparation des pistes directement dans le navigateur (modèle Demucs 6 pistes, format ONNX).
+// Le modèle (~136 Mo) est téléchargé une fois puis gardé en cache par le navigateur.
+// Le calcul tourne dans un « worker » pour que la page reste fluide pendant la séparation.
+(function () {
+  const ORT_VER = "1.31.1";
+  const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
+  const MODEL_URL = "https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/main/htdemucs_6s_fp16weights.onnx";
+  const SR = 44100;
+  // Ordre des pistes en sortie du modèle htdemucs_6s.
+  const SOURCES = ["drums", "bass", "other", "vocals", "guitar", "piano"];
+  const LABELS = { bass: "Basse", drums: "Batterie", piano: "Clavier", guitar: "Guitare", vocals: "Voix (lead + chœurs)", other: "Autres" };
+  const SHOW_ORDER = ["bass", "drums", "piano", "guitar", "vocals", "other"];
+
+  // Code du worker. Il reçoit le morceau en stéréo 44,1 kHz et renvoie les 6 pistes.
+  function workerMain() {
+    let session = null;
+    const post = (m, t) => self.postMessage(m, t || []);
+
+    async function loadModel(url) {
+      let cache = null;
+      try { cache = await caches.open("detecteur-accords-modeles"); } catch (e) { cache = null; }
+      if (cache) {
+        const hit = await cache.match(url);
+        if (hit) { post({ type: "progress", phase: "model", p: 1, cached: true }); return new Uint8Array(await hit.arrayBuffer()); }
+      }
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`téléchargement du modèle impossible (${r.status})`);
+      const total = +r.headers.get("content-length") || 136e6;
+      const reader = r.body.getReader();
+      const parts = [];
+      let got = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        got += value.length;
+        post({ type: "progress", phase: "model", p: Math.min(1, got / total) });
+      }
+      const buf = new Uint8Array(got);
+      let o = 0;
+      for (const p of parts) { buf.set(p, o); o += p.length; }
+      if (cache) { try { await cache.put(url, new Response(new Blob([buf]), { headers: { "content-type": "application/octet-stream" } })); } catch (e) { /* cache plein : tant pis */ } }
+      return buf;
+    }
+
+    self.onmessage = async (ev) => {
+      const { ortBase, modelUrl, left, right, nSources } = ev.data;
+      try {
+        if (!self.ort) {
+          importScripts(ortBase + "ort.wasm.min.js");
+          ort.env.wasm.wasmPaths = ortBase;
+          ort.env.wasm.numThreads = 1;
+        }
+        if (!session) {
+          let model = await loadModel(modelUrl);
+          post({ type: "progress", phase: "init", p: 0 });
+          // Réglages économes en mémoire : le navigateur limite la mémoire de calcul à 4 Go.
+          session = await ort.InferenceSession.create(model, {
+            executionProviders: ["wasm"], graphOptimizationLevel: "disabled", // l'optimisation du graphe ferait exploser la mémoire (> 4 Go)
+            enableCpuMemArena: false, enableMemPattern: false,
+          });
+          model = null;
+        }
+        const N = 343980;               // longueur fixe d'un bloc (7,8 s)
+        const overlap = Math.floor(N / 4);
+        const stride = N - overlap;
+        const len = left.length;
+        const nChunks = Math.max(1, Math.ceil(len / stride));
+        const win = new Float32Array(N).fill(1);
+        for (let i = 0; i < overlap; i++) { const v = i / (overlap - 1); win[i] = v; win[N - 1 - i] = v; }
+        const out = [];
+        for (let s = 0; s < nSources; s++) out.push([new Float32Array(len), new Float32Array(len)]);
+        const weight = new Float32Array(len);
+        const x = new Float32Array(2 * N);
+        const t0 = Date.now();
+        for (let c = 0; c < nChunks; c++) {
+          const start = c * stride;
+          const end = Math.min(start + N, len);
+          const cl = end - start;
+          x.fill(0);
+          x.set(left.subarray(start, end), 0);
+          x.set(right.subarray(start, end), N);
+          const res = await session.run({ mix: new ort.Tensor("float32", x, [1, 2, N]) });
+          const y = res.stems.data; // (1, S, 2, N)
+          for (let s = 0; s < nSources; s++) {
+            for (let ch = 0; ch < 2; ch++) {
+              const base = (s * 2 + ch) * N;
+              const dst = out[s][ch];
+              for (let i = 0; i < cl; i++) dst[start + i] += y[base + i] * win[i];
+            }
+          }
+          for (let i = 0; i < cl; i++) weight[start + i] += win[i];
+          res.stems.dispose && res.stems.dispose();
+          const el = (Date.now() - t0) / 1000;
+          post({ type: "progress", phase: "sep", p: (c + 1) / nChunks, eta: el / (c + 1) * (nChunks - c - 1) });
+        }
+        for (let i = 0; i < len; i++) weight[i] = 1 / Math.max(weight[i], 1e-8);
+        const transfer = [];
+        for (const pair of out) for (const ch of pair) { for (let i = 0; i < len; i++) ch[i] *= weight[i]; transfer.push(ch.buffer); }
+        post({ type: "done", stems: out }, transfer);
+      } catch (err) {
+        post({ type: "error", message: String((err && err.message) || err) });
+      }
+    };
+  }
+
+  let worker = null;
+  function getWorker() {
+    if (!worker) {
+      const src = `(${workerMain.toString()})();`;
+      worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    }
+    return worker;
+  }
+
+  // Décode le fichier (audio ou vidéo) en stéréo 44,1 kHz.
+  async function decodeStereo(arrayBuffer) {
+    const ctx = new OfflineAudioContext(2, 1, SR);
+    const ab = await ctx.decodeAudioData(arrayBuffer);
+    const left = new Float32Array(ab.getChannelData(0));
+    const right = ab.numberOfChannels > 1 ? new Float32Array(ab.getChannelData(1)) : new Float32Array(left);
+    return { left, right };
+  }
+
+  // Fichier WAV 16 bits stéréo, lisible partout.
+  function toWav(l, r) {
+    const n = l.length;
+    const buf = new ArrayBuffer(44 + n * 4);
+    const v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, "RIFF"); v.setUint32(4, 36 + n * 4, true); w(8, "WAVE"); w(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+    v.setUint32(24, SR, true); v.setUint32(28, SR * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+    w(36, "data"); v.setUint32(40, n * 4, true);
+    const pcm = new Int16Array(buf, 44);
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(-1, Math.min(1, l[i])), b = Math.max(-1, Math.min(1, r[i]));
+      pcm[2 * i] = a < 0 ? a * 32768 : a * 32767;
+      pcm[2 * i + 1] = b < 0 ? b * 32768 : b * 32767;
+    }
+    return new Blob([buf], { type: "audio/wav" });
+  }
+
+  // onProgress(message, fraction 0..1). Renvoie [{ key, label, url, name }].
+  async function separate(file, onProgress) {
+    onProgress("Lecture du morceau…", 0);
+    const { left, right } = await decodeStereo(await file.arrayBuffer());
+    const w = getWorker();
+    const stems = await new Promise((resolve, reject) => {
+      w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === "progress") {
+          if (m.phase === "model") onProgress(m.cached ? "Modèle déjà téléchargé." : `Téléchargement du modèle (une seule fois, ~136 Mo)… ${Math.round(m.p * 100)} %`, m.p * 0.15);
+          else if (m.phase === "init") onProgress("Préparation du modèle…", 0.15);
+          else {
+            const min = Math.ceil(m.eta / 60);
+            onProgress(`Séparation en cours… ${Math.round(m.p * 100)} % (encore ~${min} min)`, 0.15 + m.p * 0.8);
+          }
+        } else if (m.type === "done") resolve(m.stems);
+        else if (m.type === "error") reject(new Error(m.message));
+      };
+      w.onerror = (e) => reject(new Error(e.message || "le moteur de séparation n'a pas pu démarrer"));
+      w.postMessage({ ortBase: ORT_BASE, modelUrl: MODEL_URL, left, right, nSources: SOURCES.length }, [left.buffer, right.buffer]);
+    });
+    onProgress("Création des pistes…", 0.97);
+    const base = file.name.replace(/\.[^.]+$/, "");
+    return SHOW_ORDER.map((key) => {
+      const [l, r] = stems[SOURCES.indexOf(key)];
+      return { key, label: LABELS[key], url: URL.createObjectURL(toWav(l, r)), name: `${base} - ${LABELS[key]}.wav` };
+    });
+  }
+
+  window.browserSeparator = { separate, MODEL_URL, ORT_BASE };
 })();
 </script>
   <script>
@@ -921,7 +1106,7 @@ $("analyzeBtn").addEventListener("click", async () => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
     loop = { a: null, b: null };
-    if (typeof clearStems === "function") { clearStems(); sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
+    if (typeof clearStems === "function") { clearStems(); lastStems = null; sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
     undoStack = [];
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     const saved = loadEdits();
@@ -1270,26 +1455,51 @@ $("resetEdits").addEventListener("click", () => {
   updateEditButtons();
 });
 
-// ---------- Pistes séparées (logiciel Windows uniquement) ----------
-// La séparation a besoin du serveur local du logiciel : dans le navigateur seul, la section reste cachée.
+// ---------- Pistes séparées (Demucs) ----------
+// Logiciel Windows : la séparation passe par son serveur local (plus rapide, chœurs séparés de la voix lead).
+// Navigateur seul : la séparation tourne dans la page (separator.js).
 let stemEls = [];       // { key, label, el, mute, solo, vol }
 let useStems = false;
 let sepJob = null;
+let serverMode = false;
+let lastStems = null;
 
 (async () => {
-  if (!location.protocol.startsWith("http")) return; // fichier ouvert par double-clic
-  try {
-    const r = await fetch("/api/health");
-    if (r.ok && (await r.json()).separation) $("stemsBox").classList.remove("hidden");
-  } catch (e) { /* pas de serveur : version navigateur */ }
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/health");
+      if (r.ok && (await r.json()).separation) serverMode = true;
+    } catch (e) { /* pas de serveur : version navigateur */ }
+  }
+  if (!serverMode) {
+    $("sepHint").textContent = "Sépare le morceau en basse, batterie, clavier, guitare, voix et autres, puis recalcule les accords à partir de la basse isolée et des instruments sans batterie ni voix. Le premier usage télécharge le modèle (~136 Mo, une seule fois). Compte quelques minutes pour une chanson : laisse la page ouverte.";
+  }
 })();
 
 $("separateBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("separateBtn").disabled = true;
   $("sepProgress").classList.remove("hidden");
-  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
+  $("sepBar").style.width = "0%";
   clearStems();
+  if (!serverMode) {
+    try {
+      const stems = await window.browserSeparator.separate(selectedFile, (msg, p) => {
+        $("sepStatus").textContent = msg;
+        $("sepBar").style.width = `${Math.round(p * 100)}%`;
+      });
+      $("sepBar").style.width = "100%";
+      buildMixer(stems);
+    } catch (err) {
+      const blocked = /fetch|network|import|load|démarrer|CSP|Content Security/i.test(err.message);
+      $("sepStatus").textContent = blocked
+        ? `Oups : le modèle n'a pas pu être chargé (${err.message}). Vérifie ta connexion internet. Si tu utilises la page en ligne, télécharge plutôt le fichier detecteur-accords.html et ouvre-le par double-clic : la séparation y fonctionne.`
+        : `Oups : ${err.message}`;
+    }
+    $("separateBtn").disabled = false;
+    return;
+  }
+  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
   try {
     const form = new FormData();
     form.append("file", selectedFile);
@@ -1324,18 +1534,19 @@ function clearStems() {
   audio.muted = false;
 }
 
-const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
+const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", vocals: "#e985c9", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
 
 function buildMixer(stems) {
   clearStems();
+  lastStems = stems;
   $("sepStatus").textContent = "Pistes prêtes. Coupe ou isole un instrument pendant la lecture.";
-  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec la basse isolée</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
+  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec les pistes séparées</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
     stems.map((st) => `<div class="track-row" data-key="${st.key}">
       <span class="name" style="color:${STEM_COLORS[st.key] || "#fff"}">${st.label}</span>
       <button class="solo" title="Écouter seulement cette piste">Solo</button>
       <button class="mute" title="Couper cette piste">Muet</button>
       <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume ${st.label}">
-      <a href="${st.url}" download>Télécharger</a>
+      <a href="${st.url}" download="${st.name || ""}">Télécharger</a>
     </div>`).join("");
   stemEls = stems.map((st) => {
     const el = new Audio(st.url);
@@ -1345,7 +1556,7 @@ function buildMixer(stems) {
   });
   const bassStem = stems.find((st) => st.key === "bass");
   $("reanalyzeBass").disabled = !bassStem;
-  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithBass(bassStem.url));
+  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithStems());
   $("useStems").addEventListener("change", (e) => { useStems = e.target.checked; applyMix(); syncStems(true); });
   $("mixer").querySelectorAll(".track-row").forEach((row) => {
     const st = stemEls.find((s) => s.key === row.dataset.key);
@@ -1356,6 +1567,8 @@ function buildMixer(stems) {
   useStems = true;
   applyMix();
   syncStems(true);
+  // Les accords sont recalculés tout de suite, sauf si tu as fait des corrections à la main.
+  if (bassStem && analysis && !analysis.chords.some((c) => c.edited)) reanalyzeWithStems();
 }
 
 function applyMix() {
@@ -1385,9 +1598,33 @@ function syncStems(force = false) {
 });
 setInterval(() => syncStems(false), 500);
 
-// Les accords sont recalculés en prenant la note de basse sur la piste de basse isolée,
-// beaucoup plus propre que dans le mélange (pas de grosse caisse, pas de voix).
-async function reanalyzeWithBass(url) {
+// Mélange mono de plusieurs pistes, au format attendu par l'analyse.
+async function mixStemsMono(urls) {
+  const SR = window.ANALYSIS_SR || 22050;
+  let out = null;
+  for (const url of urls) {
+    const data = await (await fetch(url)).arrayBuffer();
+    const ctx = new OfflineAudioContext(1, 1, SR);
+    const buf = await ctx.decodeAudioData(data);
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * SR), SR);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    const y = (await off.startRendering()).getChannelData(0);
+    if (!out) out = new Float32Array(y.length);
+    for (let i = 0; i < Math.min(out.length, y.length); i++) out[i] += y[i];
+  }
+  return out;
+}
+
+// Accords recalculés avec les pistes séparées : la fondamentale vient de la basse isolée,
+// les notes de l'accord viennent des instruments seuls (clavier, guitare, autres), sans batterie ni voix.
+async function reanalyzeWithStems() {
+  const stems = lastStems || [];
+  const bass = stems.find((st) => st.key === "bass");
+  const harm = stems.filter((st) => ["piano", "guitar", "other"].includes(st.key));
+  if (!bass) return;
   if (analysis && analysis.chords.some((c) => c.edited) &&
       !document.getElementById("reanalyzeBass").dataset.confirmed) {
     $("sepStatus").textContent = "Attention : tes corrections manuelles seront remplacées. Clique à nouveau pour confirmer.";
@@ -1396,17 +1633,21 @@ async function reanalyzeWithBass(url) {
   }
   $("reanalyzeBass").disabled = true;
   try {
-    $("sepStatus").textContent = "Recalcul des accords avec la basse isolée…";
-    const [mix, bass] = await Promise.all([selectedFile.arrayBuffer(), fetch(url).then((r) => r.arrayBuffer())]);
+    $("sepStatus").textContent = "Recalcul des accords avec les pistes séparées…";
+    const [mix, bassBuf, harmSig] = await Promise.all([
+      selectedFile.arrayBuffer(),
+      fetch(bass.url).then((r) => r.arrayBuffer()),
+      harm.length ? mixStemsMono(harm.map((h) => h.url)) : Promise.resolve(null),
+    ]);
     analysis = await window.analyzeAudio(mix, $("vocab").value, (p) => {
-      $("sepStatus").textContent = `Recalcul des accords avec la basse isolée… ${Math.round(p * 100)} %`;
-    }, bass);
+      $("sepStatus").textContent = `Recalcul des accords avec les pistes séparées… ${Math.round(p * 100)} %`;
+    }, bassBuf, harmSig);
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     undoStack = [];
     saveEdits();
     render();
     updateEditButtons();
-    $("sepStatus").textContent = "Accords recalculés à partir de la basse isolée.";
+    $("sepStatus").textContent = "Accords recalculés à partir des pistes séparées (basse isolée + instruments sans batterie ni voix). Coupe ou isole un instrument pendant la lecture.";
   } catch (err) {
     $("sepStatus").textContent = `Oups : ${err.message}`;
   } finally {

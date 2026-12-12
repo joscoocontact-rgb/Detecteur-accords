@@ -121,7 +121,7 @@ $("analyzeBtn").addEventListener("click", async () => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
     loop = { a: null, b: null };
-    if (typeof clearStems === "function") { clearStems(); sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
+    if (typeof clearStems === "function") { clearStems(); lastStems = null; sepJob = null; $("sepStatus").textContent = ""; $("sepProgress").classList.add("hidden"); }
     undoStack = [];
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     const saved = loadEdits();
@@ -470,26 +470,51 @@ $("resetEdits").addEventListener("click", () => {
   updateEditButtons();
 });
 
-// ---------- Pistes séparées (logiciel Windows uniquement) ----------
-// La séparation a besoin du serveur local du logiciel : dans le navigateur seul, la section reste cachée.
+// ---------- Pistes séparées (Demucs) ----------
+// Logiciel Windows : la séparation passe par son serveur local (plus rapide, chœurs séparés de la voix lead).
+// Navigateur seul : la séparation tourne dans la page (separator.js).
 let stemEls = [];       // { key, label, el, mute, solo, vol }
 let useStems = false;
 let sepJob = null;
+let serverMode = false;
+let lastStems = null;
 
 (async () => {
-  if (!location.protocol.startsWith("http")) return; // fichier ouvert par double-clic
-  try {
-    const r = await fetch("/api/health");
-    if (r.ok && (await r.json()).separation) $("stemsBox").classList.remove("hidden");
-  } catch (e) { /* pas de serveur : version navigateur */ }
+  if (location.protocol.startsWith("http")) {
+    try {
+      const r = await fetch("/api/health");
+      if (r.ok && (await r.json()).separation) serverMode = true;
+    } catch (e) { /* pas de serveur : version navigateur */ }
+  }
+  if (!serverMode) {
+    $("sepHint").textContent = "Sépare le morceau en basse, batterie, clavier, guitare, voix et autres, puis recalcule les accords à partir de la basse isolée et des instruments sans batterie ni voix. Le premier usage télécharge le modèle (~136 Mo, une seule fois). Compte quelques minutes pour une chanson : laisse la page ouverte.";
+  }
 })();
 
 $("separateBtn").addEventListener("click", async () => {
   if (!selectedFile) return;
   $("separateBtn").disabled = true;
   $("sepProgress").classList.remove("hidden");
-  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
+  $("sepBar").style.width = "0%";
   clearStems();
+  if (!serverMode) {
+    try {
+      const stems = await window.browserSeparator.separate(selectedFile, (msg, p) => {
+        $("sepStatus").textContent = msg;
+        $("sepBar").style.width = `${Math.round(p * 100)}%`;
+      });
+      $("sepBar").style.width = "100%";
+      buildMixer(stems);
+    } catch (err) {
+      const blocked = /fetch|network|import|load|démarrer|CSP|Content Security/i.test(err.message);
+      $("sepStatus").textContent = blocked
+        ? `Oups : le modèle n'a pas pu être chargé (${err.message}). Vérifie ta connexion internet. Si tu utilises la page en ligne, télécharge plutôt le fichier detecteur-accords.html et ouvre-le par double-clic : la séparation y fonctionne.`
+        : `Oups : ${err.message}`;
+    }
+    $("separateBtn").disabled = false;
+    return;
+  }
+  $("sepStatus").textContent = "Envoi du morceau au logiciel…";
   try {
     const form = new FormData();
     form.append("file", selectedFile);
@@ -524,18 +549,19 @@ function clearStems() {
   audio.muted = false;
 }
 
-const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
+const STEM_COLORS = { bass: "#f5b942", drums: "#ff7a59", piano: "#5ec2b7", guitar: "#8fd14f", vocals: "#e985c9", lead: "#e985c9", backing: "#b48cf2", other: "#9aa1b1" };
 
 function buildMixer(stems) {
   clearStems();
+  lastStems = stems;
   $("sepStatus").textContent = "Pistes prêtes. Coupe ou isole un instrument pendant la lecture.";
-  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec la basse isolée</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
+  $("mixer").innerHTML = `<div class="mixmode"><button id="reanalyzeBass">Recalculer les accords avec les pistes séparées</button></div><div class="mixmode"><label><input type="checkbox" id="useStems" checked> Écouter les pistes séparées (décoche pour le morceau original)</label></div>` +
     stems.map((st) => `<div class="track-row" data-key="${st.key}">
       <span class="name" style="color:${STEM_COLORS[st.key] || "#fff"}">${st.label}</span>
       <button class="solo" title="Écouter seulement cette piste">Solo</button>
       <button class="mute" title="Couper cette piste">Muet</button>
       <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume ${st.label}">
-      <a href="${st.url}" download>Télécharger</a>
+      <a href="${st.url}" download="${st.name || ""}">Télécharger</a>
     </div>`).join("");
   stemEls = stems.map((st) => {
     const el = new Audio(st.url);
@@ -545,7 +571,7 @@ function buildMixer(stems) {
   });
   const bassStem = stems.find((st) => st.key === "bass");
   $("reanalyzeBass").disabled = !bassStem;
-  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithBass(bassStem.url));
+  $("reanalyzeBass").addEventListener("click", () => reanalyzeWithStems());
   $("useStems").addEventListener("change", (e) => { useStems = e.target.checked; applyMix(); syncStems(true); });
   $("mixer").querySelectorAll(".track-row").forEach((row) => {
     const st = stemEls.find((s) => s.key === row.dataset.key);
@@ -556,6 +582,8 @@ function buildMixer(stems) {
   useStems = true;
   applyMix();
   syncStems(true);
+  // Les accords sont recalculés tout de suite, sauf si tu as fait des corrections à la main.
+  if (bassStem && analysis && !analysis.chords.some((c) => c.edited)) reanalyzeWithStems();
 }
 
 function applyMix() {
@@ -585,9 +613,33 @@ function syncStems(force = false) {
 });
 setInterval(() => syncStems(false), 500);
 
-// Les accords sont recalculés en prenant la note de basse sur la piste de basse isolée,
-// beaucoup plus propre que dans le mélange (pas de grosse caisse, pas de voix).
-async function reanalyzeWithBass(url) {
+// Mélange mono de plusieurs pistes, au format attendu par l'analyse.
+async function mixStemsMono(urls) {
+  const SR = window.ANALYSIS_SR || 22050;
+  let out = null;
+  for (const url of urls) {
+    const data = await (await fetch(url)).arrayBuffer();
+    const ctx = new OfflineAudioContext(1, 1, SR);
+    const buf = await ctx.decodeAudioData(data);
+    const off = new OfflineAudioContext(1, Math.ceil(buf.duration * SR), SR);
+    const src = off.createBufferSource();
+    src.buffer = buf;
+    src.connect(off.destination);
+    src.start();
+    const y = (await off.startRendering()).getChannelData(0);
+    if (!out) out = new Float32Array(y.length);
+    for (let i = 0; i < Math.min(out.length, y.length); i++) out[i] += y[i];
+  }
+  return out;
+}
+
+// Accords recalculés avec les pistes séparées : la fondamentale vient de la basse isolée,
+// les notes de l'accord viennent des instruments seuls (clavier, guitare, autres), sans batterie ni voix.
+async function reanalyzeWithStems() {
+  const stems = lastStems || [];
+  const bass = stems.find((st) => st.key === "bass");
+  const harm = stems.filter((st) => ["piano", "guitar", "other"].includes(st.key));
+  if (!bass) return;
   if (analysis && analysis.chords.some((c) => c.edited) &&
       !document.getElementById("reanalyzeBass").dataset.confirmed) {
     $("sepStatus").textContent = "Attention : tes corrections manuelles seront remplacées. Clique à nouveau pour confirmer.";
@@ -596,17 +648,21 @@ async function reanalyzeWithBass(url) {
   }
   $("reanalyzeBass").disabled = true;
   try {
-    $("sepStatus").textContent = "Recalcul des accords avec la basse isolée…";
-    const [mix, bass] = await Promise.all([selectedFile.arrayBuffer(), fetch(url).then((r) => r.arrayBuffer())]);
+    $("sepStatus").textContent = "Recalcul des accords avec les pistes séparées…";
+    const [mix, bassBuf, harmSig] = await Promise.all([
+      selectedFile.arrayBuffer(),
+      fetch(bass.url).then((r) => r.arrayBuffer()),
+      harm.length ? mixStemsMono(harm.map((h) => h.url)) : Promise.resolve(null),
+    ]);
     analysis = await window.analyzeAudio(mix, $("vocab").value, (p) => {
-      $("sepStatus").textContent = `Recalcul des accords avec la basse isolée… ${Math.round(p * 100)} %`;
-    }, bass);
+      $("sepStatus").textContent = `Recalcul des accords avec les pistes séparées… ${Math.round(p * 100)} %`;
+    }, bassBuf, harmSig);
     autoChords = JSON.parse(JSON.stringify(analysis.chords));
     undoStack = [];
     saveEdits();
     render();
     updateEditButtons();
-    $("sepStatus").textContent = "Accords recalculés à partir de la basse isolée.";
+    $("sepStatus").textContent = "Accords recalculés à partir des pistes séparées (basse isolée + instruments sans batterie ni voix). Coupe ou isole un instrument pendant la lecture.";
   } catch (err) {
     $("sepStatus").textContent = `Oups : ${err.message}`;
   } finally {

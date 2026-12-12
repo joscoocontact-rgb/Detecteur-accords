@@ -38,11 +38,12 @@ jobs:
         shell: cmd
 
       - name: Vérification complète (vraie séparation)
+        timeout-minutes: 25
         run: dist\DetecteurAccords\DetecteurAccords.exe --selftest-full
         shell: cmd
 
       - name: Journal en cas d'erreur
-        if: failure()
+        if: failure() || cancelled()
         run: type "%LOCALAPPDATA%\DetecteurAccords\journal.txt"
         shell: cmd
 
