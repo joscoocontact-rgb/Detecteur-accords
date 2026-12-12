@@ -64,6 +64,22 @@
         <button id="editCurrent">✎ Corriger cet accord</button>
         <button id="undoEdit" disabled>↶ Annuler la correction</button>
         <button id="resetEdits" class="hidden">Revenir à l'analyse automatique</button>
+        <label class="trainswitch"><input type="checkbox" id="trainMode"> Mode entraînement</label>
+      </div>
+      <div id="trainBox" class="trainbox hidden">
+        <h2>Mode entraînement</h2>
+        <ol>
+          <li>Écoute le morceau et corrige chaque accord faux : double-clic sur la case, ou « ✎ Corriger cet accord ». Les cases corrigées sont marquées d’un ✎.</li>
+          <li>Quand tout le morceau est juste, coche « Morceau entièrement vérifié ».</li>
+          <li>Copie (ou télécharge) la fiche et envoie-la-moi dans la discussion, avec le fichier du morceau si je ne l'ai pas encore. Je m'en sers pour régler la détection sur tes morceaux.</li>
+        </ol>
+        <p id="trainCount" class="hint"></p>
+        <label><input type="checkbox" id="trainVerified"> Morceau entièrement vérifié (tous les accords sont justes)</label>
+        <div class="trainbtns">
+          <button id="trainCopy" class="primary">Copier la fiche d'entraînement</button>
+          <button id="trainDownload">Télécharger la fiche</button>
+        </div>
+        <p id="trainStatus" class="hint"></p>
       </div>
 
       <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">

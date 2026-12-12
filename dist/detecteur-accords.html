@@ -125,6 +125,12 @@ video { margin-top: 12px; }
   .strip { height: 110px; }
   .cell { font-size: 1.6rem; }
 }
+
+.trainswitch { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--accent); font-weight: 600; }
+.trainbox { margin: 10px 0 14px; padding: 4px 16px 12px; border: 1px solid var(--accent); border-radius: 10px; }
+.trainbox.hidden { display: none; }
+.trainbox ol { padding-left: 20px; margin: 6px 0; line-height: 1.5; }
+.trainbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 </style>
 </head>
 <body>
@@ -183,6 +189,22 @@ video { margin-top: 12px; }
         <button id="editCurrent">✎ Corriger cet accord</button>
         <button id="undoEdit" disabled>↶ Annuler la correction</button>
         <button id="resetEdits" class="hidden">Revenir à l'analyse automatique</button>
+        <label class="trainswitch"><input type="checkbox" id="trainMode"> Mode entraînement</label>
+      </div>
+      <div id="trainBox" class="trainbox hidden">
+        <h2>Mode entraînement</h2>
+        <ol>
+          <li>Écoute le morceau et corrige chaque accord faux : double-clic sur la case, ou « ✎ Corriger cet accord ». Les cases corrigées sont marquées d’un ✎.</li>
+          <li>Quand tout le morceau est juste, coche « Morceau entièrement vérifié ».</li>
+          <li>Copie (ou télécharge) la fiche et envoie-la-moi dans la discussion, avec le fichier du morceau si je ne l'ai pas encore. Je m'en sers pour régler la détection sur tes morceaux.</li>
+        </ol>
+        <p id="trainCount" class="hint"></p>
+        <label><input type="checkbox" id="trainVerified"> Morceau entièrement vérifié (tous les accords sont justes)</label>
+        <div class="trainbtns">
+          <button id="trainCopy" class="primary">Copier la fiche d'entraînement</button>
+          <button id="trainDownload">Télécharger la fiche</button>
+        </div>
+        <p id="trainStatus" class="hint"></p>
       </div>
 
       <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">
@@ -1378,7 +1400,64 @@ function clearEdits() {
 function updateEditButtons() {
   $("undoEdit").disabled = !undoStack.length;
   $("resetEdits").classList.toggle("hidden", !analysis.chords.some((c) => c.edited));
+  updateTraining();
 }
+
+// ---------- Mode entraînement ----------
+// Tu corriges les accords faux, puis tu m'envoies la « fiche » : les accords trouvés par le logiciel
+// et les accords justes. Ces fiches servent de référence pour régler la détection.
+function trainKey() { return storageKey() ? storageKey() + ":verifie" : null; }
+function updateTraining() {
+  const on = $("trainMode").checked;
+  $("trainBox").classList.toggle("hidden", !on);
+  if (!on || !analysis) { $("trainCount").textContent = on ? "Analyse d'abord un morceau." : ""; return; }
+  const n = analysis.chords.filter((c) => c.edited).length;
+  $("trainCount").textContent = `${n} accord${n > 1 ? "s" : ""} corrigé${n > 1 ? "s" : ""} sur ${analysis.chords.length} dans ce morceau.`;
+  try { $("trainVerified").checked = localStorage.getItem(trainKey()) === "1"; } catch (e) { /* rien */ }
+}
+function trainingSheet() {
+  const r = (x) => Math.round(x * 100) / 100;
+  const simple = (list) => list.map((c) => ({ debut: r(c.start), fin: r(c.end), accord: c.label, corrige: !!c.edited }));
+  return JSON.stringify({
+    fiche: "detecteur-accords/entrainement", version: 1,
+    morceau: selectedFile ? selectedFile.name : "", taille: selectedFile ? selectedFile.size : 0,
+    duree: r(analysis.duration), tempo: Math.round(analysis.tempo),
+    tonalite: `${analysis.key.root} ${analysis.key.mode}`, vocabulaire: analysis.vocab,
+    verifie: $("trainVerified").checked,
+    detection: simple(autoChords || []),
+    juste: simple(analysis.chords),
+  });
+}
+try { $("trainMode").checked = localStorage.getItem("accords:modeEntrainement") === "1"; } catch (e) { /* rien */ }
+$("trainMode").addEventListener("change", () => {
+  try { localStorage.setItem("accords:modeEntrainement", $("trainMode").checked ? "1" : "0"); } catch (e) { /* rien */ }
+  updateTraining();
+});
+$("trainVerified").addEventListener("change", () => {
+  try { localStorage.setItem(trainKey(), $("trainVerified").checked ? "1" : "0"); } catch (e) { /* rien */ }
+});
+$("trainCopy").addEventListener("click", async () => {
+  if (!analysis) return;
+  const text = trainingSheet();
+  try {
+    await navigator.clipboard.writeText(text);
+    $("trainStatus").textContent = "Fiche copiée. Colle-la dans la discussion (Ctrl+V) et envoie-la-moi.";
+  } catch (e) {
+    $("trainStatus").textContent = "La copie automatique est bloquée : utilise « Télécharger la fiche », puis envoie-moi le fichier.";
+  }
+});
+$("trainDownload").addEventListener("click", () => {
+  if (!analysis) return;
+  const name = (selectedFile ? selectedFile.name.replace(/\.[^.]+$/, "") : "morceau") + " - fiche entrainement.json";
+  const a = document.createElement("a");
+  a.href = "data:application/json;charset=utf-8," + encodeURIComponent(trainingSheet());
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  $("trainStatus").textContent = IN_ARTIFACT
+    ? "Dans la page en ligne, le téléchargement peut être bloqué : utilise plutôt « Copier la fiche »."
+    : `Fiche enregistrée dans tes Téléchargements (« ${name} »). Envoie-la-moi dans la discussion.`;
+});
+updateTraining();
 
 function openEditor(i) {
   editIdx = i;

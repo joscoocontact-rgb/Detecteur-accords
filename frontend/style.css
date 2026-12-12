@@ -116,3 +116,9 @@ video { margin-top: 12px; }
   .strip { height: 110px; }
   .cell { font-size: 1.6rem; }
 }
+
+.trainswitch { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; color: var(--accent); font-weight: 600; }
+.trainbox { margin: 10px 0 14px; padding: 4px 16px 12px; border: 1px solid var(--accent); border-radius: 10px; }
+.trainbox.hidden { display: none; }
+.trainbox ol { padding-left: 20px; margin: 6px 0; line-height: 1.5; }
+.trainbtns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
