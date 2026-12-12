@@ -1,0 +1,62 @@
+# Détecteur d'accords
+
+Charge un morceau, lance la lecture, et joue en suivant les accords qui s'affichent en direct.
+Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette chanson ».
+
+![Capture de l'appli](docs/capture.png)
+
+## Ce que fait la version actuelle (Phase 1)
+
+- **Upload** d'un fichier audio (MP3, WAV, FLAC, OGG, M4A).
+- **Analyse** : tempo (BPM), tonalité, et accords avec leur moment exact.
+- **Accord en cours en grand**, avec ses notes, et **l'accord suivant** avec le nombre de temps avant le changement.
+- **Grille de mesures** (4 temps) : clique pour sauter à une mesure, Maj + clic pour boucler sur un passage.
+- **Ralenti** (50 %, 75 %, 90 %) sans changer la hauteur des notes.
+- **Boucle A-B** pour travailler un passage.
+- **Notation** Do Ré Mi ou C D E, et choix **accords simples** (majeur / mineur) ou **enrichis** (7, maj7, m7).
+
+## Lancer l'appli sur ton ordinateur
+
+Il faut **Python 3.10 ou plus récent** et **ffmpeg** (pour lire les MP3).
+
+```bash
+git clone https://github.com/joscoocontact-rgb/detecteur-accords.git
+cd detecteur-accords
+python -m venv .venv
+# Mac / Linux :
+source .venv/bin/activate
+# Windows :
+# .venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn backend.app:app --port 8000
+```
+
+Puis ouvre <http://localhost:8000> dans ton navigateur.
+
+## Comment ça marche (en bref)
+
+1. On sépare la partie harmonique (instruments, voix) de la partie percussive (batterie).
+2. On repère les temps du morceau, puis l'énergie de chacune des 12 notes sur chaque temps.
+3. On compare ces notes à des « gabarits » d'accords (Do majeur = Do, Mi, Sol…) et on lisse le résultat pour éviter que l'accord change à chaque temps.
+4. La tonalité est estimée à partir des notes les plus présentes, et les premiers temps de mesure sont placés là où les accords changent le plus souvent.
+
+Le code d'analyse est dans `backend/analysis.py`, l'interface dans `frontend/`.
+
+## Limites connues
+
+- Très bon sur des morceaux pop, rock, gospel aux accords clairs ; moins précis sur les harmonies jazz complexes, les morceaux très saturés ou sans instrument harmonique.
+- La mesure est supposée à 4 temps.
+- Pas encore de correction manuelle des accords.
+
+## Prochaines étapes
+
+- **Phase 1+** : séparation des pistes avec Demucs pour plus de précision, modèle de reconnaissance d'accords plus avancé, correction manuelle d'un accord, transposition / capo.
+- **Phase 2** : génération de lignes de basse (fondamentales, walking, funk, afro, gospel…), lecture par-dessus le morceau, tablature et export MIDI.
+- **Phase 3** : piano, guitare solo, grooves de batterie, et entrée voix (chanter une mélodie pour obtenir une grille).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```

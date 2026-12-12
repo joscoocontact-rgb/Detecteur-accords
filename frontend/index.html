@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Détecteur d'accords</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Détecteur d'accords</h1>
+    <p class="tagline">Charge un morceau, lance la lecture, et joue en suivant les accords.</p>
+  </header>
+
+  <main>
+    <section id="upload" class="card">
+      <label id="dropzone" for="file">
+        <input type="file" id="file" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*">
+        <span id="dropText">Glisse un fichier audio ici ou clique pour choisir (MP3, WAV, FLAC…)</span>
+      </label>
+      <div class="options">
+        <label>Accords
+          <select id="vocab">
+            <option value="simple">Simples (majeur / mineur) : idéal pour débuter</option>
+            <option value="full">Enrichis (7, maj7, m7)</option>
+          </select>
+        </label>
+        <label>Notation
+          <select id="notation">
+            <option value="latin">Do Ré Mi</option>
+            <option value="english">C D E</option>
+          </select>
+        </label>
+        <button id="analyzeBtn" disabled>Analyser</button>
+      </div>
+      <p id="status" role="status"></p>
+    </section>
+
+    <section id="player" class="card hidden">
+      <div class="info">
+        <span>Tonalité : <strong id="keyInfo">–</strong></span>
+        <span>Tempo : <strong id="tempoInfo">–</strong></span>
+        <span>Accords principaux : <strong id="mainChords">–</strong></span>
+      </div>
+
+      <div class="now">
+        <div class="current">
+          <div class="label">Maintenant</div>
+          <div id="currentChord" class="chord-big">–</div>
+          <div id="currentNotes" class="notes"></div>
+        </div>
+        <div class="next">
+          <div class="label">Ensuite</div>
+          <div id="nextChord" class="chord-next">–</div>
+          <div id="nextIn" class="notes"></div>
+        </div>
+      </div>
+
+      <audio id="audio" controls></audio>
+
+      <div class="controls">
+        <label>Vitesse
+          <select id="speed">
+            <option value="0.5">50 %</option>
+            <option value="0.75">75 %</option>
+            <option value="0.9">90 %</option>
+            <option value="1" selected>100 %</option>
+          </select>
+        </label>
+        <button id="loopA">Début de boucle</button>
+        <button id="loopB">Fin de boucle</button>
+        <button id="loopClear">Sans boucle</button>
+        <span id="loopInfo"></span>
+      </div>
+
+      <h2>Grille (4 temps par mesure)</h2>
+      <p class="hint">Clique sur une mesure pour y aller. Maj + clic pour boucler sur des mesures.</p>
+      <div id="grid" class="grid"></div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
