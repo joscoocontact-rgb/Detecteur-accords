@@ -60,6 +60,27 @@
         <div class="playhead"></div>
       </div>
       <p id="nowLine" class="nowline"></p>
+      <div class="editrow">
+        <button id="editCurrent">✎ Corriger cet accord</button>
+        <button id="undoEdit" disabled>↶ Annuler la correction</button>
+        <button id="resetEdits" class="hidden">Revenir à l'analyse automatique</button>
+      </div>
+
+      <div id="editor" class="editor hidden" role="dialog" aria-label="Corriger l'accord">
+        <div class="editor-box">
+          <h3 id="editorTitle">Corriger l'accord</h3>
+          <div class="label">Note de l'accord</div>
+          <div id="rootBtns" class="btns"></div>
+          <div class="label">Type</div>
+          <div id="qualBtns" class="btns"></div>
+          <p id="editorPreview" class="preview"></p>
+          <div class="btns">
+            <button id="applyCell" class="primary">Appliquer à cette mesure</button>
+            <button id="applyBlock">Appliquer à tout le bloc</button>
+            <button id="cancelEdit">Fermer</button>
+          </div>
+        </div>
+      </div>
 
       <audio id="audio" controls></audio>
 
@@ -85,7 +106,7 @@
         <button id="loopClear">Sans boucle</button>
         <span id="loopInfo"></span>
       </div>
-      <p class="hint">Barre d'espace : lecture / pause. Flèches gauche / droite : reculer / avancer d'une mesure.</p>
+      <p class="hint">Double-clic sur une case pour corriger un accord faux. Barre d'espace : lecture / pause. Flèches gauche / droite : reculer / avancer d'une mesure.</p>
     </section>
   </main>
 

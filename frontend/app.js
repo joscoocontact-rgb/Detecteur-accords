@@ -114,9 +114,16 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("audio").classList.toggle("hidden", isVideo);
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
+    undoStack = [];
+    autoChords = JSON.parse(JSON.stringify(analysis.chords));
+    const saved = loadEdits();
+    if (saved) analysis.chords = saved;
     $("player").classList.remove("hidden");
     render();
-    $("status").textContent = "Analyse terminée. Lance la lecture : les accords défilent sous la ligne rouge.";
+    updateEditButtons();
+    $("status").textContent = saved
+      ? "Analyse terminée. Tes corrections précédentes pour ce morceau ont été rechargées."
+      : "Analyse terminée. Lance la lecture : les accords défilent sous la ligne rouge.";
   } catch (err) {
     $("status").textContent = `Oups : ${err.message || "ce fichier n'a pas pu être lu."}`;
   } finally {
@@ -139,7 +146,7 @@ function buildCells() {
   for (const c of analysis.chords) {
     const points = [c.start, ...cuts.filter((t) => t > c.start + 0.05 && t < c.end - 0.05), c.end];
     points.slice(0, -1).forEach((start, i) => {
-      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0 });
+      cells.push({ start, end: points[i + 1], label: c.label, notes: c.notes, repeat: i > 0, edited: c.edited });
     });
   }
 }
@@ -160,7 +167,7 @@ function buildStrip() {
   }
   cells.forEach((cell, i) => {
     const el = document.createElement("div");
-    el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "");
+    el.className = "cell" + (cell.label === "N" ? " nochord" : "") + (cell.repeat ? " repeat" : "") + (cell.edited && !cell.repeat ? " edited" : "");
     el.style.left = `${cell.start * pxPerSec + 2}px`;
     el.style.width = `${Math.max(4, (cell.end - cell.start) * pxPerSec - 4)}px`;
     // Nom de l'accord dans la première case seulement ; les cases suivantes gardent sa couleur.
@@ -181,6 +188,11 @@ function buildStrip() {
   updateLoopDisplay();
   tick(true);
 }
+
+$("strip").addEventListener("dblclick", (e) => {
+  const cellEl = e.target.closest(".cell");
+  if (cellEl) openEditor(+cellEl.dataset.index);
+});
 
 // Clic sur la bande : aller à cet endroit.
 $("strip").addEventListener("click", (e) => {
@@ -213,7 +225,7 @@ $("playBtn").addEventListener("click", togglePlay);
 });
 
 document.addEventListener("keydown", (e) => {
-  if (!analysis || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
+  if (!analysis || !$("editor").classList.contains("hidden") || ["INPUT", "SELECT", "BUTTON", "AUDIO", "VIDEO"].includes(e.target.tagName)) return;
   if (e.code === "Space") { e.preventDefault(); togglePlay(); }
   if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
     e.preventDefault();
@@ -303,3 +315,140 @@ function tick(force = false) {
 function frame() { tick(); requestAnimationFrame(frame); }
 requestAnimationFrame(frame);
 window.addEventListener("resize", () => tick(true));
+
+// ---------- Correction manuelle d'un accord ----------
+const QUAL_LIST = [["", "Majeur"], ["m", "Mineur"], ["7", "7"], ["maj7", "maj7"], ["m7", "m7"]];
+const INTERVALS = { "": [0, 4, 7], m: [0, 3, 7], "7": [0, 4, 7, 10], maj7: [0, 4, 7, 11], m7: [0, 3, 7, 10] };
+const SHARP_N = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const FLAT_N = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+let undoStack = [];
+let autoChords = null;
+let editIdx = -1;
+let pick = { root: 0, q: "" }; // racine telle qu'affichée (réelle ou « comme en Do »)
+
+function spelling() {
+  const k = analysis.key;
+  const flatKeys = k.mode === "major" ? ["F", "Bb", "Eb", "Ab", "Db", "Gb"] : ["D", "G", "C", "F", "Bb", "Eb"];
+  return flatKeys.includes(k.root) ? FLAT_N : SHARP_N;
+}
+function storageKey() { return selectedFile ? `accords:${selectedFile.name}:${selectedFile.size}` : null; }
+function loadEdits() {
+  try { const v = localStorage.getItem(storageKey()); return v ? JSON.parse(v) : null; } catch (e) { return null; }
+}
+function saveEdits() {
+  try { localStorage.setItem(storageKey(), JSON.stringify(analysis.chords)); } catch (e) { /* stockage indisponible */ }
+}
+function clearEdits() {
+  try { localStorage.removeItem(storageKey()); } catch (e) { /* rien */ }
+}
+function updateEditButtons() {
+  $("undoEdit").disabled = !undoStack.length;
+  $("resetEdits").classList.toggle("hidden", !analysis.chords.some((c) => c.edited));
+}
+
+function openEditor(i) {
+  editIdx = i;
+  const cell = cells[i];
+  const m = cell.label.match(/^([A-G][#b]?)(.*)$/);
+  pick = m ? { root: PC[shownNote(m[1])], q: m[2] } : { root: 0, q: "" };
+  $("editorTitle").textContent = `Corriger l'accord à ${formatTime(cell.start)} (actuellement ${formatChord(cell.label)})`;
+  drawEditor();
+  $("editor").classList.remove("hidden");
+}
+function closeEditor() { $("editor").classList.add("hidden"); }
+
+function pickedLabel() {
+  if (pick.root === null) return "N";
+  const realPc = isRelative() ? (pick.root + keyShift()) % 12 : pick.root;
+  return spelling()[realPc] + pick.q;
+}
+
+function drawEditor() {
+  const names = isRelative() ? REL_NAMES : spelling();
+  $("rootBtns").innerHTML = names.map((n, pc) => {
+    const col = chordColor(isRelative() ? spelling()[(pc + keyShift()) % 12] : n);
+    return `<button data-pc="${pc}" class="${pick.root === pc ? "sel" : ""}" style="background:${col.bg};color:${col.ink};border-color:${col.bg}">${formatNote(n)}</button>`;
+  }).join("") + `<button data-pc="none" class="${pick.root === null ? "sel" : ""}">Pas d'accord</button>`;
+  $("qualBtns").innerHTML = QUAL_LIST.map(([q, txt]) => `<button data-q="${q}" class="${pick.q === q ? "sel" : ""}">${txt}</button>`).join("");
+  const label = pickedLabel();
+  $("editorPreview").textContent = label === "N" ? "Pas d'accord" : `${formatChord(label)} : ${formatChordNotes(notesFor(label))}`;
+}
+function notesFor(label) {
+  const m = label.match(/^([A-G][#b]?)(.*)$/);
+  if (!m) return [];
+  const names = spelling();
+  return INTERVALS[m[2]].map((i) => names[(PC[m[1]] + i) % 12]);
+}
+
+$("rootBtns").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  pick.root = b.dataset.pc === "none" ? null : +b.dataset.pc;
+  drawEditor();
+});
+$("qualBtns").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  pick.q = b.dataset.q;
+  if (pick.root === null) pick.root = 0;
+  drawEditor();
+});
+
+// Remplace l'accord sur [a, b) puis regroupe les accords identiques voisins.
+function setChord(a, b, label) {
+  undoStack.push(JSON.stringify(analysis.chords));
+  const out = [];
+  for (const c of analysis.chords) {
+    if (c.end <= a || c.start >= b) { out.push(c); continue; }
+    if (c.start < a) out.push({ ...c, end: a });
+    if (c.end > b) out.push({ ...c, start: b });
+  }
+  out.push({ start: a, end: b, label, notes: label === "N" ? [] : notesFor(label), edited: true });
+  out.sort((x, y) => x.start - y.start);
+  const merged = [];
+  for (const c of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.label === c.label && Math.abs(last.end - c.start) < 0.01) {
+      last.end = c.end; last.edited = last.edited || c.edited;
+    } else merged.push({ ...c });
+  }
+  analysis.chords = merged;
+  saveEdits();
+  render();
+  updateEditButtons();
+}
+
+$("applyCell").addEventListener("click", () => {
+  const c = cells[editIdx];
+  setChord(c.start, c.end, pickedLabel());
+  closeEditor();
+});
+$("applyBlock").addEventListener("click", () => {
+  const c = cells[editIdx];
+  const block = analysis.chords.find((x) => c.start >= x.start - 0.01 && c.start < x.end);
+  setChord(block ? block.start : c.start, block ? block.end : c.end, pickedLabel());
+  closeEditor();
+});
+$("cancelEdit").addEventListener("click", closeEditor);
+$("editor").addEventListener("click", (e) => { if (e.target.id === "editor") closeEditor(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeEditor(); });
+
+$("editCurrent").addEventListener("click", () => {
+  if (!analysis) return;
+  const t = audio.currentTime;
+  const i = cells.findIndex((c) => t >= c.start && t < c.end);
+  if (i >= 0) openEditor(i);
+});
+$("undoEdit").addEventListener("click", () => {
+  if (!undoStack.length) return;
+  analysis.chords = JSON.parse(undoStack.pop());
+  saveEdits();
+  render();
+  updateEditButtons();
+});
+$("resetEdits").addEventListener("click", () => {
+  if (!autoChords) return;
+  undoStack.push(JSON.stringify(analysis.chords));
+  analysis.chords = JSON.parse(JSON.stringify(autoChords));
+  clearEdits();
+  render();
+  updateEditButtons();
+});

@@ -48,12 +48,18 @@ uvicorn backend.app:app --port 8000
 Puis ouvre <http://localhost:8000> dans ton navigateur.
 L'API répond sur <http://localhost:8000/api/analyze>.
 
+- **Correction manuelle** : double-clic sur une case (ou bouton « Corriger cet accord ») pour choisir la bonne note et le bon type. On peut corriger une seule mesure ou tout le bloc, annuler, ou revenir à l'analyse automatique. Les corrections sont gardées dans le navigateur pour ce morceau.
+
 ## Comment ça marche (en bref)
 
 1. On sépare la partie harmonique (instruments, voix) de la partie percussive (batterie).
 2. On repère les temps du morceau, puis l'énergie de chacune des 12 notes sur chaque temps.
 3. On compare ces notes à des « gabarits » d'accords (Do majeur = Do, Mi, Sol…) et on lisse le résultat pour éviter que l'accord change à chaque temps.
-4. La tonalité est estimée à partir des notes les plus présentes, et les premiers temps de mesure sont placés là où les accords changent le plus souvent.
+4. La note la plus grave (la basse) aide à trouver la fondamentale de l'accord.
+5. Les changements d'accord sont favorisés sur le 1er temps de la mesure (un peu sur le 3e), et un accord doit durer au moins 2 temps : ça évite les accords parasites causés par la mélodie ou les notes de passage.
+6. La tonalité combine les notes les plus présentes et les accords trouvés (I, IV, V…).
+
+Le moteur de référence est `frontend/analyzer.js`. `backend/analysis.py` reprend l'ancienne version et n'a pas encore ces améliorations. Pour mesurer la justesse : voir `scripts/benchmark/`.
 
 Le code d'analyse est dans `frontend/analyzer.js` (navigateur) et `backend/analysis.py` (Python), l'interface dans `frontend/`.
 
@@ -61,7 +67,6 @@ Le code d'analyse est dans `frontend/analyzer.js` (navigateur) et `backend/analy
 
 - Très bon sur des morceaux pop, rock, gospel aux accords clairs ; moins précis sur les harmonies jazz complexes, les morceaux très saturés ou sans instrument harmonique.
 - La mesure est supposée à 4 temps.
-- Pas encore de correction manuelle des accords.
 
 ## Prochaines étapes
 
