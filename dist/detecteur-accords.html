@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Détecteur d'accords</title>
-  <meta name="claude:search" content="Application qui détecte les accords d'un morceau audio et les affiche en direct pendant la lecture. On charge un MP3 ou WAV, puis on voit l'accord en cours en grand, le suivant, et une grille de mesures cliquable, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
+  <meta name="claude:search" content="Application qui détecte les accords d'un morceau audio ou d'une vidéo et les affiche en direct pendant la lecture. On charge un MP3, WAV ou une vidéo MP4, puis on voit l'accord en cours en grand, le suivant, et une grille de mesures cliquable, avec ralenti et boucle. Interface sombre façon lecteur de musique, proche de Moises ou Chordify.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎸</text></svg>">
   <style>
 :root {
@@ -56,6 +56,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chord-next { font-size: 3rem; font-weight: 700; color: var(--accent2); line-height: 1.3; }
 .notes { color: var(--muted); font-size: 1rem; }
 audio { width: 100%; }
+video { width: 100%; max-height: 60vh; background: #000; border-radius: 12px; }
 
 .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
 .bar {
@@ -78,14 +79,14 @@ audio { width: 100%; }
 <body>
   <header>
     <h1>Détecteur d'accords</h1>
-    <p class="tagline">Charge un morceau, lance la lecture, et joue en suivant les accords.</p>
+    <p class="tagline">Charge un morceau ou une vidéo, lance la lecture, et joue en suivant les accords.</p>
   </header>
 
   <main>
     <section id="upload" class="card">
       <label id="dropzone" for="file">
-        <input type="file" id="file" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,audio/*">
-        <span id="dropText">Glisse un fichier audio ici ou clique pour choisir (MP3, WAV, FLAC…)</span>
+        <input type="file" id="file" accept=".mp3,.wav,.flac,.ogg,.m4a,.aac,.mp4,.mov,.m4v,.webm,.mkv,audio/*,video/*">
+        <span id="dropText">Glisse un morceau ou une vidéo ici, ou clique pour choisir (MP3, WAV, MP4, MOV, WebM…)</span>
       </label>
       <div class="options">
         <label>Accords
@@ -126,6 +127,7 @@ audio { width: 100%; }
       </div>
 
       <audio id="audio" controls></audio>
+      <video id="video" controls playsinline class="hidden"></video>
 
       <div class="controls">
         <label>Vitesse
@@ -174,7 +176,12 @@ audio { width: 100%; }
   async function decode(arrayBuffer) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
-    const buf = await ctx.decodeAudioData(arrayBuffer);
+    let buf;
+    try {
+      buf = await ctx.decodeAudioData(arrayBuffer);
+    } catch (e) {
+      throw new Error("ce navigateur ne sait pas lire le son de ce fichier. Essaie avec Chrome ou Edge, ou un autre format (MP4, MP3, WAV).");
+    }
     ctx.close && ctx.close();
     const len = Math.ceil(buf.duration * SR);
     const off = new OfflineAudioContext(1, len, SR);
@@ -463,7 +470,7 @@ audio { width: 100%; }
 const $ = (id) => document.getElementById(id);
 const fileInput = $("file");
 const dropzone = $("dropzone");
-const audio = $("audio");
+let audio = $("audio"); // élément de lecture actif : <audio> ou <video>
 
 var analysis = null;
 let bars = [];
@@ -520,6 +527,11 @@ $("analyzeBtn").addEventListener("click", async () => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
     analysis = data;
+    const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
+    audio.pause();
+    audio = isVideo ? $("video") : $("audio");
+    $("video").classList.toggle("hidden", !isVideo);
+    $("audio").classList.toggle("hidden", isVideo);
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
     buildBars();
@@ -527,7 +539,7 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("player").classList.remove("hidden");
     $("status").textContent = `Analyse terminée : ${data.chords.length} changements d'accord trouvés.`;
   } catch (err) {
-    $("status").textContent = `Oups : ${err.message || "ce fichier audio n'a pas pu être lu."}`;
+    $("status").textContent = `Oups : ${err.message || "ce fichier n'a pas pu être lu."}`;
   } finally {
     $("analyzeBtn").disabled = false;
   }
@@ -612,7 +624,10 @@ $("speed").addEventListener("change", () => {
   audio.playbackRate = parseFloat($("speed").value);
   audio.preservesPitch = true; // ralentir sans changer la hauteur des notes
 });
-audio.addEventListener("loadedmetadata", () => { audio.playbackRate = parseFloat($("speed").value); });
+["audio", "video"].forEach((id) => $(id).addEventListener("loadedmetadata", (e) => {
+  e.target.playbackRate = parseFloat($("speed").value);
+  e.target.preservesPitch = true;
+}));
 
 // ---------- Affichage synchronisé ----------
 function render() {

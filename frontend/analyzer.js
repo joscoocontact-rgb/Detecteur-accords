@@ -23,7 +23,12 @@
   async function decode(arrayBuffer) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     const ctx = new Ctx();
-    const buf = await ctx.decodeAudioData(arrayBuffer);
+    let buf;
+    try {
+      buf = await ctx.decodeAudioData(arrayBuffer);
+    } catch (e) {
+      throw new Error("ce navigateur ne sait pas lire le son de ce fichier. Essaie avec Chrome ou Edge, ou un autre format (MP4, MP3, WAV).");
+    }
     ctx.close && ctx.close();
     const len = Math.ceil(buf.duration * SR);
     const off = new OfflineAudioContext(1, len, SR);

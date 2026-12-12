@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from .analysis import analyze_file
 
 MAX_BYTES = 50 * 1024 * 1024  # 50 Mo
-ALLOWED_EXT = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
+ALLOWED_EXT = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".mp4", ".mov", ".m4v", ".webm", ".mkv"}
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 app = FastAPI(title="Détecteur d'accords")

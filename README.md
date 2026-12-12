@@ -7,7 +7,7 @@ Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette
 
 ## Ce que fait la version actuelle (Phase 1)
 
-- **Upload** d'un fichier audio (MP3, WAV, FLAC, OGG, M4A).
+- **Upload** d'un fichier audio (MP3, WAV, FLAC, OGG, M4A) ou d'une **vidéo** (MP4, MOV, WebM…) : le son est extrait automatiquement et la vidéo s'affiche pendant la lecture.
 - **Analyse** : tempo (BPM), tonalité, et accords avec leur moment exact.
 - **Accord en cours en grand**, avec ses notes, et **l'accord suivant** avec le nombre de temps avant le changement.
 - **Grille de mesures** (4 temps) : clique pour sauter à une mesure, Maj + clic pour boucler sur un passage.

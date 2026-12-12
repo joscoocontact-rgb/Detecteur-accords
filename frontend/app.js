@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const fileInput = $("file");
 const dropzone = $("dropzone");
-const audio = $("audio");
+let audio = $("audio"); // élément de lecture actif : <audio> ou <video>
 
 var analysis = null;
 let bars = [];
@@ -60,6 +60,11 @@ $("analyzeBtn").addEventListener("click", async () => {
       $("status").textContent = `Analyse en cours… ${Math.round(p * 100)} %`;
     });
     analysis = data;
+    const isVideo = selectedFile.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(selectedFile.name);
+    audio.pause();
+    audio = isVideo ? $("video") : $("audio");
+    $("video").classList.toggle("hidden", !isVideo);
+    $("audio").classList.toggle("hidden", isVideo);
     audio.src = URL.createObjectURL(selectedFile);
     loop = { a: null, b: null };
     buildBars();
@@ -67,7 +72,7 @@ $("analyzeBtn").addEventListener("click", async () => {
     $("player").classList.remove("hidden");
     $("status").textContent = `Analyse terminée : ${data.chords.length} changements d'accord trouvés.`;
   } catch (err) {
-    $("status").textContent = `Oups : ${err.message || "ce fichier audio n'a pas pu être lu."}`;
+    $("status").textContent = `Oups : ${err.message || "ce fichier n'a pas pu être lu."}`;
   } finally {
     $("analyzeBtn").disabled = false;
   }
@@ -152,7 +157,10 @@ $("speed").addEventListener("change", () => {
   audio.playbackRate = parseFloat($("speed").value);
   audio.preservesPitch = true; // ralentir sans changer la hauteur des notes
 });
-audio.addEventListener("loadedmetadata", () => { audio.playbackRate = parseFloat($("speed").value); });
+["audio", "video"].forEach((id) => $(id).addEventListener("loadedmetadata", (e) => {
+  e.target.playbackRate = parseFloat($("speed").value);
+  e.target.preservesPitch = true;
+}));
 
 // ---------- Affichage synchronisé ----------
 function render() {
