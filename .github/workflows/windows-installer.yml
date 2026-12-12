@@ -31,7 +31,7 @@ jobs:
           --paths . --hidden-import backend.separation_api --hidden-import backend.separation
           --add-data "frontend;frontend"
           --collect-all audio_separator --collect-all onnxruntime --collect-all webview
-          --collect-all imageio_ffmpeg --collect-data librosa --collect-submodules uvicorn
+          --collect-all imageio_ffmpeg --collect-data librosa --collect-submodules uvicorn --collect-all torchvision --collect-all onnx2torch
 
       - name: Vérification rapide
         run: dist\DetecteurAccords\DetecteurAccords.exe --selftest
