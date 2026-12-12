@@ -13,6 +13,8 @@ Pensé pour les débutants qui veulent savoir « c'est quoi les accords de cette
 - **Ligne d'aide** : accord en cours avec ses notes, et prochain accord avec le nombre de temps avant le changement. Clic sur une case pour y aller, flèches pour changer de mesure, espace pour lecture / pause.
 - **Ralenti** (50 %, 75 %, 90 %) sans changer la hauteur des notes.
 - **Boucle A-B** pour travailler un passage.
+- **Tonalité et tempo (BPM)** affichés en grand en haut du lecteur.
+- **Affichage « comme en Do »** (relatif à la tonalité) : tout est transposé pour que la tonalité devienne Do (ou La pour un morceau mineur). Exemple : un morceau en Ré majeur avec Ré, La, Sim, Sol s'affiche Do, Sol, Lam, Fa. Pratique pour reconnaître les degrés d'une grille.
 - **Notation** Do Ré Mi ou C D E, et choix **accords simples** (majeur / mineur) ou **enrichis** (7, maj7, m7).
 
 ## L'utiliser sans rien installer (le plus simple)

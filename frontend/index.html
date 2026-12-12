@@ -39,11 +39,19 @@
     </section>
 
     <section id="player" class="card hidden">
-      <div class="info">
-        <span>Tonalité : <strong id="keyInfo">–</strong></span>
-        <span>Tempo : <strong id="tempoInfo">–</strong></span>
-        <span>Accords principaux : <strong id="mainChords">–</strong></span>
+      <div class="badges">
+        <div class="badge"><span class="label">Tonalité</span><strong id="keyInfo">–</strong></div>
+        <div class="badge"><span class="label">Tempo</span><strong id="tempoInfo">–</strong></div>
+        <label class="badge display">
+          <span class="label">Affichage des accords</span>
+          <select id="display">
+            <option value="real">Accords réels</option>
+            <option value="relative">Comme en Do (relatif à la tonalité)</option>
+          </select>
+        </label>
       </div>
+      <p id="relInfo" class="relinfo"></p>
+      <p class="info">Accords principaux : <strong id="mainChords">–</strong></p>
 
       <video id="video" controls playsinline class="hidden"></video>
 

@@ -21,11 +21,30 @@ function formatNote(note) {
   return ($("notation").value === "latin" ? LATIN[letter] : letter) + acc;
 }
 
+// Affichage relatif « comme en Do » : on transpose tout pour que la tonalité devienne Do
+// (Do majeur, ou La mineur pour un morceau mineur). Ex. en Ré majeur : Sol s'affiche Fa, La s'affiche Sol.
+const REL_NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+function isRelative() { return $("display").value === "relative"; }
+function keyShift() {
+  if (!analysis) return 0;
+  const root = PC[analysis.key.root];
+  return analysis.key.mode === "major" ? root : (root + 3) % 12; // mineur : on se cale sur le relatif majeur
+}
+function shownNote(note) {
+  if (!isRelative()) return note;
+  return REL_NAMES[(PC[note] - keyShift() + 12) % 12];
+}
+function shownLabel(label) {
+  const m = label && label.match(/^([A-G][#b]?)(.*)$/);
+  return m ? shownNote(m[1]) + m[2] : label;
+}
+
 function formatChord(label) {
   if (!label || label === "N") return "–";
-  const m = label.match(/^([A-G][#b]?)(.*)$/);
+  const m = shownLabel(label).match(/^([A-G][#b]?)(.*)$/);
   return m ? formatNote(m[1]) + m[2] : label;
 }
+function formatChordNotes(notes) { return notes.map((n) => formatNote(shownNote(n))).join(" – "); }
 
 // Une couleur fixe par accord : la fondamentale donne la teinte (Do = vert, Ré = rouge…),
 // un accord mineur prend une version plus sombre de la même teinte.
@@ -45,6 +64,7 @@ const ROOT_COLORS = [
   [325, 72, 60], // Si : rose
 ];
 function chordColor(label) {
+  label = shownLabel(label); // la couleur suit le nom affiché
   const m = label && label.match(/^([A-G][#b]?)(.*)$/);
   if (!m) return null;
   const [h, sat, l] = ROOT_COLORS[PC[m[1]]];
@@ -105,6 +125,7 @@ $("analyzeBtn").addEventListener("click", async () => {
 });
 
 $("notation").addEventListener("change", () => { if (analysis) render(); });
+$("display").addEventListener("change", () => { if (analysis) render(); });
 $("zoom").addEventListener("change", () => { if (analysis) buildStrip(); });
 
 // ---------- Construction de la bande ----------
@@ -233,7 +254,11 @@ function updateLoopDisplay() {
 // ---------- Affichage synchronisé ----------
 function render() {
   const key = analysis.key;
-  $("keyInfo").textContent = `${formatNote(key.root)} ${key.mode === "major" ? "majeur" : "mineur"}`;
+  const mode = key.mode === "major" ? "majeur" : "mineur";
+  $("keyInfo").textContent = `${formatNote(key.root)} ${mode}`;
+  $("relInfo").textContent = isRelative()
+    ? `Affichage comme en ${formatNote(key.mode === "major" ? "C" : "A")} ${mode} : tout est décalé pour que ${formatNote(key.root)} devienne ${formatNote(key.mode === "major" ? "C" : "A")}.`
+    : "";
   $("tempoInfo").textContent = analysis.tempo ? `${Math.round(analysis.tempo)} BPM` : "non détecté";
   $("mainChords").textContent = analysis.main_chords.slice(0, 6).map(formatChord).join(", ") || "–";
   buildCells();
@@ -266,7 +291,7 @@ function tick(force = false) {
   }
   let html = "";
   if (cur && cur.label !== "N") {
-    html += `Accord : <strong style="color:${chordColor(cur.label).bg}">${formatChord(cur.label)}</strong> (${cur.notes.map(formatNote).join(" – ")})`;
+    html += `Accord : <strong style="color:${chordColor(cur.label).bg}">${formatChord(cur.label)}</strong> (${formatChordNotes(cur.notes)})`;
   }
   if (next) {
     const beatsLeft = analysis.beats.filter((b) => b > t && b < next.start - 0.05).length + 1;
